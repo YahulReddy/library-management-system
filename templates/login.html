@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-container">
+    <h2><i class="fas fa-lock open"></i> Login</h2>
+    <form method="POST" action="{{ url_for('app_routes.login') }}">
+        <div class="form-group">
+            <label for="email">Email Address</label>
+            <i class="fas fa-envelope"></i>
+            <input type="email" id="email" name="email" placeholder="example@library.com" required>
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <i class="fas fa-key"></i>
+            <input type="password" id="password" name="password" placeholder="Enter your password" required>
+            <i class="fa-regular fa-eye-slash password-toggle-icon" onclick="togglePassword('password', this)"></i>
+        </div>
+        <div class="form-group">
+            <label for="role">Select Role</label>
+            <i class="fas fa-user-tag"></i>
+            <select id="role" name="role" required>
+                <option value="" disabled selected>Select your role</option>
+                <option value="Student">Student</option>
+                <option value="Staff">Staff</option>
+                <option value="Admin">Admin</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Security Check</label>
+            <div class="captcha-box">
+                <img src="{{ url_for('app_routes.captcha_image') }}" id="captcha-img" alt="CAPTCHA">
+                <button type="button" class="btn btn-sm btn-secondary captcha-refresh">
+                    Refresh
+                </button>
+            </div>
+            <input type="text" name="captcha" placeholder="Enter security code" required
+                style="margin-top: 5px; padding-left: 1rem;">
+        </div>
+
+        <button type="submit" class="btn btn-primary">Login</button>
+    </form>
+
+    <div class="divider">
+        <span>New user?</span>
+    </div>
+
+    <div style="text-align: center;">
+        <p>Create an account</p>
+        <a href="{{ url_for('app_routes.register') }}" class="btn btn-create">👉 Create Account</a>
+
+        <p style="margin-top: 2rem; border-top: 1px solid var(--border-color); padding-top: 1.5rem;">
+            <a href="{{ url_for('app_routes.delete_account') }}" class="btn btn-danger"
+                style="display: flex; align-items: center; justify-content: center; gap: 0.5rem; width: 100%;">
+                <i class="fas fa-trash-alt"></i> Delete Account
+            </a>
+        </p>
+    </div>
+</div>
+{% endblock %}

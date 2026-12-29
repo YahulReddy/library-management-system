@@ -1,0 +1,297 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="dashboard-container" style="max-width: 1250px;">
+    <div class="role-badge staff-role"><i class="fas fa-user-tie"></i> Staff</div>
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
+        <div>
+            <h2>Staff Dashboard</h2>
+            <p>Welcome back, {{ current_user.username }}!</p>
+        </div>
+        <div style="display: flex; gap: 10px; margin-top: 1rem;">
+            <a href="{{ url_for('app_routes.history') }}" class="btn btn-info" style="width: auto;">
+                <i class="fas fa-history"></i> View History
+            </a>
+        </div>
+    </div>
+
+    <!-- Staff Stats Bar -->
+    <div class="dashboard-grid"
+        style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 2rem; gap: 1rem;">
+        <div class="card"
+            style="padding: 1rem; display: flex; align-items: center; gap: 15px; border-left: 4px solid var(--primary-color);">
+            <div style="background: #eff6ff; padding: 10px; border-radius: 10px;">
+                <i class="fas fa-user-tie" style="color: var(--primary-color); font-size: 1.2rem;"></i>
+            </div>
+            <div>
+                <h4 style="margin: 0; font-size: 0.75rem; color: var(--text-light); text-transform: uppercase;">Books
+                    Issued</h4>
+                <h3 style="margin: 0;">{{ stats.books_issued }}/5</h3>
+            </div>
+        </div>
+        <div class="card"
+            style="padding: 1rem; display: flex; align-items: center; gap: 15px; border-left: 4px solid var(--warning-color);">
+            <div style="background: #fffbeb; padding: 10px; border-radius: 10px;">
+                <i class="fas fa-hourglass-half" style="color: var(--warning-color); font-size: 1.2rem;"></i>
+            </div>
+            <div>
+                <h4 style="margin: 0; font-size: 0.75rem; color: var(--text-light); text-transform: uppercase;">Pending
+                </h4>
+                <h3 style="margin: 0;">{{ stats.pending_requests }}</h3>
+            </div>
+        </div>
+        <div class="card"
+            style="padding: 1rem; display: flex; align-items: center; gap: 15px; border-left: 4px solid var(--danger-color);">
+            <div style="background: #fef2f2; padding: 10px; border-radius: 10px;">
+                <i class="fas fa-hand-holding-usd" style="color: var(--danger-color); font-size: 1.2rem;"></i>
+            </div>
+            <div>
+                <h4 style="margin: 0; font-size: 0.75rem; color: var(--text-light); text-transform: uppercase;">
+                    Outstanding Fine</h4>
+                <h3 style="margin: 0; color: var(--danger-color);">₹{{ "%.2f" | format(stats.total_fine_value) }}</h3>
+            </div>
+        </div>
+    </div>
+
+
+    <div class="dashboard-search-container" style="margin-bottom: 2rem;">
+        <form method="GET" action="{{ url_for('app_routes.search') }}" class="search-form" id="staff-search-form"
+            style="margin: 0 auto; max-width: 100%;">
+            <div class="form-group" style="display:flex; gap:10px; position: relative;">
+                <i class="fas fa-search"
+                    style="position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: var(--primary-color);"></i>
+                <input type="text" name="q" id="staff-search-input" placeholder="Search for books, authors, or ISBN..."
+                    autocomplete="off" style="padding-left: 3rem; flex: 1;">
+                <button type="submit" class="btn btn-primary" style="width: auto;">Search</button>
+            </div>
+        </form>
+        <div id="staff-live-search-results" style="display: none; margin-top: 1rem;">
+            <!-- Live results will appear here -->
+        </div>
+    </div>
+
+    <hr style="margin: 2rem 0;">
+
+    <h3>My Book Requests</h3>
+    {% if transactions %}
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Book Title</th>
+                <th>Request Date</th>
+                <th>Due Date</th>
+                <th>Days Late</th>
+                <th>Fine</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for t in transactions %}
+            <tr>
+                <td>{{ t.book.title }}</td>
+                <td>{{ t.issue_date.strftime('%Y-%m-%d') }}</td>
+                <td>{{ t.due_date.strftime('%Y-%m-%d') }}</td>
+                <td class="{{ 'text-danger' if t.days_late > 0 else '' }}">
+                    {{ t.days_late if t.days_late > 0 else '0' }}
+                </td>
+                <td class="{{ 'text-danger' if t.calculated_fine > 0 else '' }}">
+                    {{ '₹%.2f' | format(t.calculated_fine) if t.calculated_fine > 0 else '₹0.00' }}
+                </td>
+                <td>
+                    {% if t.status == 'Returned' %}
+                    <span class="badge badge-success">Returned</span>
+                    {% elif t.status == 'Pending' %}
+                    <span class="badge badge-warning">Pending</span>
+                    {% elif t.status == 'Rejected' %}
+                    <span class="badge badge-danger">Rejected</span>
+                    {% if t.admin_note %}
+                    <div style="font-size: 0.75rem; color: var(--text-light); margin-top: 5px;">
+                        <strong>Note:</strong> {{ t.admin_note }}
+                    </div>
+                    {% endif %}
+                    {% elif t.status == 'Approved' %}
+                    {% if t.days_late > 0 %} <span class="badge badge-danger">Overdue</span>
+                    {% else %}
+                    <span class="badge badge-info">Active</span>
+                    {% endif %}
+                    {% endif %}
+                </td>
+                <td>
+                    {% if t.status == 'Approved' %}
+                    <button type="button" class="btn btn-sm btn-warning return-trigger" data-title="{{ t.book.title }}"
+                        data-url="{{ url_for('app_routes.return_book', transaction_id=t.id) }}">
+                        Return
+                    </button>
+                    {% elif t.status == 'Pending' %}
+                    <form action="{{ url_for('app_routes.delete_request', transaction_id=t.id) }}" method="POST"
+                        style="display:inline;" onsubmit="return confirm('Cancel this request?');">
+                        <button type="submit" class="btn btn-sm btn-danger">Cancel</button>
+                    </form>
+                    {% elif t.status == 'Rejected' %}
+                    <form action="{{ url_for('app_routes.delete_request', transaction_id=t.id) }}" method="POST"
+                        style="display:inline;">
+                        <button type="submit" class="btn btn-sm btn-danger">Remove</button>
+                    </form>
+                    {% else %}
+                    -
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>You haven't requested any books yet.</p>
+    {% endif %}
+
+    <hr style="margin: 2rem 0;">
+
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+        <h3>Browse Library</h3>
+        <div class="search-box" style="position: relative; width: 300px;">
+            <i class="fas fa-search"
+                style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-light);"></i>
+            <input type="text" id="staff-filter" placeholder="Quick filter books..."
+                style="padding-left: 35px; height: 2.5rem; font-size: 0.9rem;">
+        </div>
+    </div>
+
+    {% for category, category_books in books|groupby('category') %}
+    <div class="category-section" style="margin-top: 2rem;">
+        <h4
+            style="background: var(--primary-color); color: white; padding: 0.5rem 1rem; border-radius: 5px; display: inline-block; margin-bottom: 1rem;">
+            <i class="fas fa-layer-group"></i> {{ category }} Department
+        </h4>
+        <table class="table inventory-table">
+            <thead>
+                <tr>
+                    <th>ISBN</th>
+                    <th>Title</th>
+                    <th>Author</th>
+                    <th>Year</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for book in category_books %}
+                <tr>
+                    <td>{{ book.isbn }}</td>
+                    <td>
+                        {{ book.title }}
+                        {% if book.rating_count > 0 %}
+                        <div class="rating-stars" title="{{ book.average_rating }} average rating">
+                            {% for i in range(5) %}
+                            <i class="fas fa-star" {% if i < book.average_rating|int %}style="color: #f59e0b;" {% else
+                                %} style="color: #e2e8f0;" {% endif %}></i>
+                            {% endfor %}
+                            <small style="color: var(--text-light); margin-left: 5px;">
+                                ({{ book.average_rating }}) · {{ book.rating_count }} reviews
+                            </small>
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td>{{ book.author }}</td>
+                    <td>{{ book.pub_year }}</td>
+                    <td>
+                        <span class="badge {{ 'badge-success' if book.status == 'Available' else 'badge-danger' }}">
+                            {{ book.status }}
+                        </span>
+                        <br><small>{{ book.available_copies }} left</small>
+                    </td>
+                    <td>
+                        {% if current_user.has_outstanding_fine %}
+                        <button class="btn btn-sm btn-secondary" disabled
+                            title="Fines detected - Settle them to request books">Request</button>
+                        {% elif book.available_copies > 0 %}
+                        <button type="button" class="btn btn-sm btn-info request-trigger" data-id="{{ book.id }}"
+                            data-title="{{ book.title }}"
+                            data-url="{{ url_for('app_routes.borrow_book', book_id=book.id) }}">
+                            Request
+                        </button>
+                        {% else %}
+                        <button class="btn btn-sm btn-secondary" disabled>Waitlist</button>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endfor %}
+    <div
+        style="margin-top: 2rem; border-top: 1px solid var(--border-color); padding-top: 1.5rem; text-align: center; display: flex; justify-content: center; gap: 1rem;">
+        <a href="{{ url_for('app_routes.logout') }}" class="btn btn-secondary" style="width: auto;">
+            <i class="fas fa-sign-out-alt"></i> Back to Login
+        </a>
+        <form action="{{ url_for('app_routes.delete_account') }}" method="POST" style="display: inline;"
+            onsubmit="return confirm('IMPORTANT: Are you sure you want to delete your account? This action is permanent.');">
+            <button type="submit" class="btn btn-danger" style="width: auto;">
+                <i class="fas fa-user-minus"></i> Delete Account
+            </button>
+        </form>
+    </div>
+</div>
+
+<script>
+    // Quick filter for the inventory table
+    document.getElementById('staff-filter').addEventListener('keyup', function () {
+        const value = this.value.toLowerCase();
+        const sections = document.querySelectorAll('.category-section');
+
+        sections.forEach(section => {
+            const rows = section.querySelectorAll('tbody tr');
+            let hasVisibleRow = false;
+
+            rows.forEach(row => {
+                const text = row.textContent.toLowerCase();
+                const isMatch = text.includes(value);
+                row.style.display = isMatch ? '' : 'none';
+                if (isMatch) hasVisibleRow = true;
+            });
+
+            section.style.display = hasVisibleRow ? '' : 'none';
+        });
+    });
+
+    // Global Live search
+    const staffSearchInput = document.getElementById('staff-search-input');
+    const staffLiveResults = document.getElementById('staff-live-search-results');
+    let staffSearchTimeout = null;
+
+    staffSearchInput.addEventListener('input', function () {
+        clearTimeout(staffSearchTimeout);
+        const query = this.value.trim();
+
+        if (query.length === 0) {
+            staffLiveResults.style.display = 'none';
+            staffLiveResults.innerHTML = '';
+            return;
+        }
+
+        staffSearchTimeout = setTimeout(() => {
+            fetch(`{{ url_for('app_routes.search') }}?q=${encodeURIComponent(query)}&ajax=1`)
+                .then(response => response.text())
+                .then(html => {
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(html, 'text/html');
+                    const results = doc.getElementById('search-results-container').innerHTML;
+
+                    if (results.trim() !== "") {
+                        staffLiveResults.innerHTML = `<div class="card" style="margin-bottom: 2rem; border-color: var(--primary-color);">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                                <h3>Search Results</h3>
+                                <button class="btn btn-sm btn-secondary" onclick="document.getElementById('staff-search-input').value=''; document.getElementById('staff-live-search-results').style.display='none';">Close</button>
+                            </div>
+                            ${results}
+                        </div>`;
+                        staffLiveResults.style.display = 'block';
+                    } else {
+                        staffLiveResults.style.display = 'none';
+                    }
+                });
+        }, 300);
+    });
+</script>
+{% endblock %}

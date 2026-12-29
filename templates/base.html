@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Library Management System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+
+
+    <!-- Firebase SDK Integration -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-analytics.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBfPEv4QgjxIS9d3oJMtbfyAZKKJunCO00",
+            authDomain: "library-mangagement-system.firebaseapp.com",
+            projectId: "library-mangagement-system",
+            storageBucket: "library-mangagement-system.firebasestorage.app",
+            messagingSenderId: "310842921231",
+            appId: "1:310842921231:web:7f9b2766a8439b95916e7a",
+            measurementId: "G-0KDVGSX67J"
+        };
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const analytics = getAnalytics(app);
+        const db = getFirestore(app);
+
+        // Make firebase available globally for other scripts
+        window.firebaseApp = app;
+        window.firestoreDB = db;
+
+        console.log("Firebase initialized successfully!");
+    </script>
+</head>
+
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <a href="{{ url_for('app_routes.index') }}" class="brand">Library Management System</a>
+            <ul class="nav-links">
+                {% if current_user.is_authenticated %}
+                <li><a href="{{ url_for('app_routes.dashboard') }}"><i class="fas fa-columns"></i> Dashboard</a></li>
+                <li><a href="{{ url_for('app_routes.logout') }}"><i class="fas fa-sign-out-alt"></i> Logout</a></li>
+                {% else %}
+                <li><a href="{{ url_for('app_routes.login') }}"><i class="fas fa-sign-in-alt"></i> Login</a></li>
+                <li><a href="{{ url_for('app_routes.register') }}"><i class="fas fa-user-plus"></i> Register</a></li>
+                {% endif %}
+            </ul>
+        </div>
+    </nav>
+
+    <div class="container main-content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        {% for category, message in messages %}
+        <div class="alert alert-{{ category }}">{{ message }}</div>
+        {% endfor %}
+        {% endif %}
+        {% endwith %}
+
+        {% if current_user.is_authenticated and current_user.has_outstanding_fine %}
+        <div class="alert alert-danger"
+            style="display: flex; align-items: center; gap: 10px; margin-bottom: 2rem; border-left: 5px solid darkred;">
+            <i class="fas fa-exclamation-triangle" style="font-size: 1.5rem;"></i>
+            <div>
+                <strong>Fine Alert:</strong> You have outstanding fines or overdue books.
+                Action is required before you can request new books or manage your account.
+                <a href="{{ url_for('app_routes.history') }}"
+                    style="color: inherit; font-weight: 700; text-decoration: underline; margin-left: 10px;">View
+                    Fines</a>
+            </div>
+        </div>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <footer>
+        <div class="container">
+            <p>&copy; 2026 Library Management System</p>
+        </div>
+    </footer>
+
+    <!-- Global Book Request Modal -->
+    <div id="requestModal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Select Due Date</h3>
+                <p id="modal-book-title" style="font-weight: 600; font-size: 0.9rem; color: var(--text-light);"></p>
+            </div>
+            <form id="requestForm" method="POST">
+                <div class="form-group">
+                    <label for="due_date">When will you return this book?</label>
+                    <input type="date" id="due_date" name="due_date" required style="padding-left: 1rem;">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="closeRequestModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Confirm Request</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Global Return Book Modal with Rating -->
+    <div id="returnModal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Rate and Return</h3>
+                <p id="modal-return-title" style="font-weight: 600; font-size: 0.9rem; color: var(--text-light);"></p>
+            </div>
+            <form id="returnForm" method="POST">
+                <div class="form-group" style="text-align: center; margin-bottom: 2rem;">
+                    <label style="display: block; margin-bottom: 1rem;">How would you rate this book?</label>
+                    <div class="star-rating">
+                        <input type="radio" id="star5" name="rating" value="5" required />
+                        <label for="star5" title="5 stars"><i class="fas fa-star"></i></label>
+                        <input type="radio" id="star4" name="rating" value="4" />
+                        <label for="star4" title="4 stars"><i class="fas fa-star"></i></label>
+                        <input type="radio" id="star3" name="rating" value="3" />
+                        <label for="star3" title="3 stars"><i class="fas fa-star"></i></label>
+                        <input type="radio" id="star2" name="rating" value="2" />
+                        <label for="star2" title="2 stars"><i class="fas fa-star"></i></label>
+                        <input type="radio" id="star1" name="rating" value="1" />
+                        <label for="star1" title="1 star"><i class="fas fa-star"></i></label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="closeReturnModal()">Cancel</button>
+                    <button type="submit" class="btn btn-warning">Rate & Return</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        function togglePassword(inputId, icon) {
+            const input = document.getElementById(inputId);
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.classList.remove('fa-eye-slash');
+                icon.classList.add('fa-eye');
+            } else {
+                input.type = 'password';
+                icon.classList.remove('fa-eye');
+                icon.classList.add('fa-eye-slash');
+            }
+        }
+
+        function openReturnModal(bookTitle, actionUrl) {
+            const modal = document.getElementById('returnModal');
+            const form = document.getElementById('returnForm');
+            const titleElem = document.getElementById('modal-return-title');
+
+            titleElem.textContent = bookTitle;
+            form.action = actionUrl;
+            modal.style.display = 'flex';
+        }
+
+        function closeReturnModal() {
+            const modal = document.getElementById('returnModal');
+            document.getElementById('returnForm').reset();
+            modal.style.display = 'none';
+        }
+        // Auto-remove flash messages after 4 seconds
+        document.addEventListener('DOMContentLoaded', function () {
+            // Set min date for date pickers to today
+            const dateInputs = document.querySelectorAll('input[type="date"]');
+            const today = new Date().toISOString().split('T')[0];
+            dateInputs.forEach(input => {
+                if (input.id === 'due_date') {
+                    input.setAttribute('min', today);
+                    // Default to 14 days from now
+                    const defaultDate = new Date();
+                    defaultDate.setDate(defaultDate.getDate() + 14);
+                    input.value = defaultDate.toISOString().split('T')[0];
+                }
+            });
+
+            // Global Captcha Refresh
+            document.addEventListener('click', function (e) {
+                if (e.target.closest('.captcha-refresh')) {
+                    const captchaImg = document.getElementById('captcha-img');
+                    if (captchaImg) {
+                        captchaImg.src = "{{ url_for('app_routes.captcha_image') }}?" + Math.random();
+                    }
+                }
+            });
+
+            setTimeout(function () {
+                const alerts = document.querySelectorAll('.alert');
+                alerts.forEach(function (alert) {
+                    alert.style.transition = 'opacity 0.6s ease';
+                    alert.style.opacity = '0';
+                    setTimeout(() => alert.remove(), 600);
+                });
+            }, 4000);
+        });
+
+        function openRequestModal(bookId, bookTitle, actionUrl) {
+            const modal = document.getElementById('requestModal');
+            const form = document.getElementById('requestForm');
+            const titleElem = document.getElementById('modal-book-title');
+
+            titleElem.textContent = bookTitle;
+            form.action = actionUrl;
+            modal.style.display = 'flex';
+        }
+
+        function closeRequestModal() {
+            document.getElementById('requestModal').style.display = 'none';
+        }
+
+        // Global observer to handle clicks on buttons that might be added dynamically
+        document.addEventListener('click', function (e) {
+            const reqTrigger = e.target.closest('.request-trigger');
+            if (reqTrigger) {
+                const bookId = reqTrigger.getAttribute('data-id');
+                const bookTitle = reqTrigger.getAttribute('data-title');
+                const actionUrl = reqTrigger.getAttribute('data-url');
+                openRequestModal(bookId, bookTitle, actionUrl);
+            }
+
+            const retTrigger = e.target.closest('.return-trigger');
+            if (retTrigger) {
+                const bookTitle = retTrigger.getAttribute('data-title');
+                const actionUrl = retTrigger.getAttribute('data-url');
+                openReturnModal(bookTitle, actionUrl);
+            }
+        });
+
+        // Close modal when clicking outside
+        window.onclick = function (event) {
+            const reqModal = document.getElementById('requestModal');
+            const retModal = document.getElementById('returnModal');
+            if (event.target == reqModal) closeRequestModal();
+            if (event.target == retModal) closeReturnModal();
+        }
+    </script>
+</body>
+
+</html>

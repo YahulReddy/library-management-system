@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-container">
+    <h2><i class="fas fa-user-plus"></i> Create Account</h2>
+    <form method="POST" action="{{ url_for('app_routes.register') }}">
+        <div class="form-group">
+            <label for="username">Full Name</label>
+            <i class="fas fa-user"></i>
+            <input type="text" id="username" name="username" placeholder="John Doe" required>
+        </div>
+        <div class="form-group">
+            <label for="email">Email Address</label>
+            <i class="fas fa-envelope"></i>
+            <input type="email" id="email" name="email" placeholder="example@library.com" required>
+        </div>
+        <div class="form-group">
+            <label for="role">I am a...</label>
+            <i class="fas fa-user-tag"></i>
+            <select id="role" name="role" required>
+                <option value="" disabled selected>Select your role</option>
+                <option value="Student">Student</option>
+                <option value="Staff">Staff</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="password">Password (Min 8 chars)</label>
+            <i class="fas fa-lock"></i>
+            <input type="password" id="password" name="password" placeholder="Create a strong password" required
+                minlength="8">
+            <i class="fa-regular fa-eye-slash password-toggle-icon" onclick="togglePassword('password', this)"></i>
+        </div>
+        <div class="form-group">
+            <label for="confirm_password">Confirm Password</label>
+            <i class="fas fa-check-circle"></i>
+            <input type="password" id="confirm_password" name="confirm_password" placeholder="Confirm your password"
+                required>
+            <i class="fa-regular fa-eye-slash password-toggle-icon"
+                onclick="togglePassword('confirm_password', this)"></i>
+        </div>
+
+        <div class="form-group">
+            <label>Security Check</label>
+            <div class="captcha-box">
+                <img src="{{ url_for('app_routes.captcha_image') }}" id="captcha-img" alt="CAPTCHA">
+                <button type="button" class="btn btn-sm btn-secondary captcha-refresh">
+                    Refresh
+                </button>
+            </div>
+            <input type="text" name="captcha" placeholder="Enter security code" required
+                style="margin-top: 5px; padding-left: 1rem;">
+        </div>
+
+        <button type="submit" class="btn btn-primary">Register</button>
+    </form>
+
+    <div class="divider">
+        <span>Already registered?</span>
+    </div>
+
+    <div style="text-align: center;">
+        <a href="{{ url_for('app_routes.login') }}" class="btn btn-secondary">Login here</a>
+    </div>
+</div>
+{% endblock %}

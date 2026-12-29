@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="dashboard-container">
+    <h2 style="text-align: center; margin-bottom: 0.5rem;"><i class="fas fa-search"></i> Search Library</h2>
+    <p style="text-align: center; color: var(--text-light); margin-bottom: 2rem;">Find your next favorite book instantly
+    </p>
+    <form method="GET" action="{{ url_for('app_routes.search') }}" class="search-form" id="search-form"
+        style="max-width: 900px;">
+        <div class="search-flex-container" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end;">
+            <div class="form-group" style="flex: 2; min-width: 250px; margin-bottom: 0;">
+                <label for="search-input">Search Keywords</label>
+                <div style="position: relative;">
+                    <i class="fas fa-search"
+                        style="position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: var(--text-light);"></i>
+                    <input type="text" name="q" id="search-input" placeholder="Enter title, author, or ISBN..."
+                        value="{{ query if query else '' }}" autocomplete="off"
+                        style="padding-left: 2.8rem; margin: 0;">
+                </div>
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 150px; margin-bottom: 0;">
+                <label for="filter-type">Search By</label>
+                <select name="filter" id="filter-type" style="padding-left: 1rem; margin: 0;">
+                    <option value="all" {% if filter_type=='all' %}selected{% endif %}>All Fields</option>
+                    <option value="title" {% if filter_type=='title' %}selected{% endif %}>Title</option>
+                    <option value="author" {% if filter_type=='author' %}selected{% endif %}>Author</option>
+                    <option value="isbn" {% if filter_type=='isbn' %}selected{% endif %}>ISBN</option>
+                </select>
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 200px; margin-bottom: 0;">
+                <label for="category-filter">Category</label>
+                <select name="category" id="category-filter" style="padding-left: 1rem; margin: 0;">
+                    <option value="">All Categories</option>
+                    {% for cat in categories %}
+                    <option value="{{ cat.id }}" {% if selected_category|string==cat.id|string %}selected{% endif %}>{{
+                        cat.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+                <button type="submit" class="btn btn-primary"
+                    style="width: auto; height: 3.5rem; margin: 0;">Search</button>
+            </div>
+        </div>
+    </form>
+
+    <div id="search-results-container">
+        {% if query or selected_category %}
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <h3>
+                {% if query %}Results for "{{ query }}"{% else %}Browsing Category{% endif %}
+                <small style="color: var(--text-light); font-weight: normal; font-size: 0.9rem; margin-left: 10px;">
+                    ({{ books|length }} books found)
+                </small>
+            </h3>
+        </div>
+
+        {% if books %}
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>ISBN</th>
+                    <th>Title</th>
+                    <th>Author</th>
+                    <th>Category</th>
+                    <th>Year</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for book in books %}
+                <tr>
+                    <td>{{ book.isbn }}</td>
+                    <td>
+                        {{ book.title }}
+                        {% if book.rating_count > 0 %}
+                        <div class="rating-stars" title="{{ book.average_rating }} average rating">
+                            {% for i in range(5) %}
+                            <i class="fas fa-star" {% if i < book.average_rating|int %}style="color: #f59e0b;" {% else
+                                %} style="color: #e2e8f0;" {% endif %}></i>
+                            {% endfor %}
+                            <small style="color: var(--text-light); margin-left: 5px;">
+                                ({{ book.average_rating }})
+                            </small>
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td>{{ book.author }}</td>
+                    <td><span class="badge badge-info" style="text-transform: none;">{{ book.category_rel.name if
+                            book.category_rel else book.category }}</span></td>
+                    <td>{{ book.pub_year }}</td>
+                    <td>
+                        <span class="badge {{ 'badge-success' if book.status == 'Available' else 'badge-danger' }}">
+                            {{ book.status }}
+                        </span>
+                    </td>
+                    <td>
+                        {% if current_user.role == 'Admin' %}
+                        <a href="{{ url_for('app_routes.edit_book', id=book.id) }}" class="btn btn-sm btn-info">Edit</a>
+                        {% elif current_user.has_outstanding_fine %}
+                        <button class="btn btn-sm btn-secondary" disabled
+                            title="Fines detected - Settle them to request books">Request</button>
+                        {% elif book.available_copies > 0 %}
+                        <button type="button" class="btn btn-sm btn-primary request-trigger" data-id="{{ book.id }}"
+                            data-title="{{ book.title }}"
+                            data-url="{{ url_for('app_routes.borrow_book', book_id=book.id) }}">
+                            Request
+                        </button>
+                        {% else %}
+                        <button class="btn btn-sm btn-secondary" disabled>Out of Stock</button>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="card" style="text-align: center; padding: 4rem;">
+            <i class="fas fa-book-open" style="font-size: 3rem; color: var(--border-color); margin-bottom: 1rem;"></i>
+            <p>No books found matching your criteria.</p>
+            <a href="{{ url_for('app_routes.search') }}" class="btn btn-secondary"
+                style="width: auto; margin-top: 1rem;">Clear Filters</a>
+        </div>
+        {% endif %}
+        {% else %}
+        <div class="card" style="text-align: center; padding: 4rem; margin-top: 2rem;">
+            <i class="fas fa-layer-group"
+                style="font-size: 4rem; color: var(--primary-color); opacity: 0.2; margin-bottom: 1.5rem;"></i>
+            <h3>Start Searching</h3>
+            <p>Use the filters above to find books by Title, Author, or Department.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+    const searchInput = document.getElementById('search-input');
+    const filterType = document.getElementById('filter-type');
+    const categoryFilter = document.getElementById('category-filter');
+    const resultsContainer = document.getElementById('search-results-container');
+    const searchForm = document.getElementById('search-form');
+
+    let timeout = null;
+
+    function performSearch() {
+        const q = searchInput.value;
+        const filter = filterType.value;
+        const cat = categoryFilter.value;
+
+        if (q.length === 0 && cat === "") {
+            resultsContainer.innerHTML = `<div class="card" style="text-align: center; padding: 4rem; margin-top: 2rem;">
+                <i class="fas fa-layer-group" style="font-size: 4rem; color: var(--primary-color); opacity: 0.2; margin-bottom: 1.5rem;"></i>
+                <h3>Start Searching</h3>
+                <p>Use the filters above to find books by Title, Author, or Department.</p>
+            </div>`;
+            return;
+        }
+
+        const params = new URLSearchParams({
+            q: q,
+            filter: filter,
+            category: cat,
+            ajax: 1
+        });
+
+        fetch(`{{ url_for('app_routes.search') }}?${params.toString()}`)
+            .then(response => response.text())
+            .then(html => {
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, 'text/html');
+                const newResults = doc.getElementById('search-results-container').innerHTML;
+                resultsContainer.innerHTML = newResults;
+            });
+    }
+
+    searchInput.addEventListener('input', function () {
+        clearTimeout(timeout);
+        timeout = setTimeout(performSearch, 300);
+    });
+
+    filterType.addEventListener('change', performSearch);
+    categoryFilter.addEventListener('change', performSearch);
+</script>
+{% endblock %}

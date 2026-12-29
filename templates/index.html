@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="hero">
+    <h1>Library Management System</h1>
+    <p>Your gateway to a world of knowledge. Manage your reading list, explore new titles, and track your requests
+        with ease.</p>
+    {% if not current_user.is_authenticated %}
+    <div class="cta-buttons">
+        <a href="{{ url_for('app_routes.register') }}" class="btn btn-primary"
+            style="font-size: 1.1em; padding: 12px 24px;">Register Now</a>
+        <a href="{{ url_for('app_routes.login') }}" class="btn btn-secondary">Login</a>
+    </div>
+    <div style="margin-top: 25px;">
+        <p style="font-size: 1rem; color: var(--secondary-color); font-weight: 500;">New here? Create an account to get
+            started!</p>
+    </div>
+    {% else %}
+    <div class="cta-buttons">
+        <a href="{{ url_for('app_routes.dashboard') }}" class="btn btn-primary">Go to Dashboard</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

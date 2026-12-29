@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="dashboard-container" style="max-width: 1250px;">
+    <div class="role-badge admin-role"><i class="fas fa-user-shield"></i> Admin</div>
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+        <div>
+            <h2>Admin Dashboard</h2>
+            <p>System Administration & Library Overview</p>
+        </div>
+    </div>
+
+    <!-- Admin Statistics Grid -->
+    <div class="dashboard-grid"
+        style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 2.5rem;">
+        <div class="card" style="text-align: center; padding: 1.5rem; border-top: 4px solid var(--primary-color);">
+            <i class="fas fa-book" style="font-size: 1.5rem; color: var(--primary-color); margin-bottom: 0.5rem;"></i>
+            <h4 style="margin: 0; color: var(--text-light); font-size: 0.8rem; text-transform: uppercase;">Total Titles
+            </h4>
+            <h2 style="margin: 0.5rem 0; font-size: 2rem;">{{ stats.total_titles }}</h2>
+        </div>
+        <div class="card" style="text-align: center; padding: 1.5rem; border-top: 4px solid #8b5cf6;">
+            <i class="fas fa-layer-group" style="font-size: 1.5rem; color: #8b5cf6; margin-bottom: 0.5rem;"></i>
+            <h4 style="margin: 0; color: var(--text-light); font-size: 0.8rem; text-transform: uppercase;">Total Volumes
+            </h4>
+            <h2 style="margin: 0.5rem 0; font-size: 2rem;">{{ stats.total_books }}</h2>
+        </div>
+        <div class="card" style="text-align: center; padding: 1.5rem; border-top: 4px solid var(--success-color);">
+            <i class="fas fa-bookmark"
+                style="font-size: 1.5rem; color: var(--success-color); margin-bottom: 0.5rem;"></i>
+            <h4 style="margin: 0; color: var(--text-light); font-size: 0.8rem; text-transform: uppercase;">Issued Books
+            </h4>
+            <h2 style="margin: 0.5rem 0; font-size: 2rem;">{{ stats.issued_books }}</h2>
+        </div>
+        <div class="card" style="text-align: center; padding: 1.5rem; border-top: 4px solid var(--danger-color);">
+            <i class="fas fa-clock" style="font-size: 1.5rem; color: var(--danger-color); margin-bottom: 0.5rem;"></i>
+            <h4 style="margin: 0; color: var(--text-light); font-size: 0.8rem; text-transform: uppercase;">Overdue</h4>
+            <h2 style="margin: 0.5rem 0; font-size: 2rem; color: var(--danger-color);">{{ stats.overdue_books }}</h2>
+        </div>
+        <div class="card" style="text-align: center; padding: 1.5rem; border-top: 4px solid #06b6d4;">
+            <i class="fas fa-users" style="font-size: 1.5rem; color: #06b6d4; margin-bottom: 0.5rem;"></i>
+            <h4 style="margin: 0; color: var(--text-light); font-size: 0.8rem; text-transform: uppercase;">Active Users
+            </h4>
+            <h2 style="margin: 0.5rem 0; font-size: 2rem;">{{ stats.active_users }}</h2>
+        </div>
+    </div>
+
+    <div class="dashboard-grid" style="grid-template-columns: minmax(0, 3fr) 300px;">
+        <div class="card" style="overflow-x: auto;">
+            <h3>Book Requests Waiting for Approval</h3>
+            {% if pending_requests %}
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>User</th>
+                        <th>Book</th>
+                        <th>Request Date</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for req in pending_requests %}
+                    <tr>
+                        <td>{{ req.user.username }} ({{ req.user.role }})</td>
+                        <td>{{ req.book.title }}</td>
+                        <td>{{ req.issue_date.strftime('%Y-%m-%d') }}</td>
+                        <td>
+                            <div style="display: flex; flex-direction: column; gap: 8px;">
+                                <form action="{{ url_for('app_routes.approve_request', transaction_id=req.id) }}"
+                                    method="POST" style="display:inline;">
+                                    <button type="submit" class="btn btn-sm btn-success"
+                                        style="width: 100%;">Approve</button>
+                                </form>
+                                <form action="{{ url_for('app_routes.reject_request', transaction_id=req.id) }}"
+                                    method="POST" style="display: flex; gap: 5px;">
+                                    <input type="text" name="message" placeholder="Reason for rejection..." required
+                                        style="font-size: 0.8rem; padding: 0.2rem; flex: 1; min-width: 120px;">
+                                    <button type="submit" class="btn btn-sm btn-danger">Reject</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <p>No pending requests.</p>
+            {% endif %}
+        </div>
+        <div class="card" style="display: flex; flex-direction: column; justify-content: center; gap: 10px;">
+            <h3>Library Assets</h3>
+            <p>Manage books and categories.</p>
+            <a href="{{ url_for('app_routes.add_book') }}" class="btn btn-primary" style="width: 100%;">Add Book</a>
+            <a href="{{ url_for('app_routes.manage_categories') }}" class="btn btn-info" style="width: 100%;">Manage
+                Categories</a>
+            <a href="{{ url_for('app_routes.admin_fines') }}" class="btn btn-warning" style="width: 100%;">
+                <i class="fas fa-hand-holding-usd"></i> Monitor User Fines
+            </a>
+        </div>
+    </div>
+
+    <hr style="margin: 2rem 0;">
+
+    <h3>System Book Inventory</h3>
+    {% for cat in categories %}
+    <div class="category-section" style="margin-top: 2rem;">
+        <h4
+            style="background: var(--primary-color); color: white; padding: 0.5rem 1rem; border-radius: 5px; display: inline-block; margin-bottom: 1rem;">
+            <i class="fas fa-layer-group"></i> {{ cat.name }} Department
+        </h4>
+        {% if cat.books %}
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>ISBN</th>
+                    <th>Title</th>
+                    <th>Author</th>
+                    <th>Status</th>
+                    <th>Available</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for book in cat.books %}
+                <tr>
+                    <td>{{ book.isbn }}</td>
+                    <td>{{ book.title }}</td>
+                    <td>{{ book.author }}</td>
+                    <td>
+                        <span class="badge {{ 'badge-success' if book.status == 'Available' else 'badge-danger' }}">
+                            {{ book.status }}
+                        </span>
+                    </td>
+                    <td>{{ book.available_copies }}/{{ book.total_copies }}</td>
+                    <td>
+                        <a href="{{ url_for('app_routes.edit_book', id=book.id) }}" class="btn btn-sm btn-info">Edit</a>
+                        <form action="{{ url_for('app_routes.delete_book', id=book.id) }}" method="POST"
+                            style="display:inline;">
+                            <button type="submit" class="btn btn-sm btn-danger"
+                                onclick="return confirm('Are you sure?')">Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p style="color: var(--text-muted); font-style: italic; margin-left: 1rem;">No books in this category.</p>
+        {% endif %}
+    </div>
+    {% endfor %}
+    <div style="margin-top: 2rem; border-top: 1px solid var(--border-color); padding-top: 1.5rem; text-align: center;">
+        <a href="{{ url_for('app_routes.logout') }}" class="btn btn-secondary" style="width: auto;">
+            <i class="fas fa-sign-out-alt"></i> Back to Login
+        </a>
+    </div>
+</div>
+{% endblock %}

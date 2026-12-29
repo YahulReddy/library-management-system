@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-container">
+    <h2>Delete Account</h2>
+    <p style="text-align: center; color: var(--text-light); margin-bottom: 2rem;">
+        We're sorry to see you go. Please confirm your credentials to delete your account.
+    </p>
+
+    <form method="POST"
+        onsubmit="return confirm('WARNING: This action is permanent and cannot be undone. Are you absolutely sure?');">
+        <div class="form-group">
+            <i class="fas fa-envelope"></i>
+            <input type="email" id="email" name="email" placeholder="Enter your email" required>
+        </div>
+
+        <div class="form-group">
+            <i class="fas fa-lock"></i>
+            <input type="password" id="password" name="password" placeholder="Enter your password" required>
+            <i class="fa-regular fa-eye-slash password-toggle-icon" onclick="togglePassword('password', this)"></i>
+        </div>
+
+        <div class="form-group">
+            <i class="fas fa-user-tag"></i>
+            <select name="role" required style="padding-left: 3rem;">
+                <option value="" disabled selected>Select your role</option>
+                <option value="Student">Student</option>
+                <option value="Staff">Staff</option>
+            </select>
+        </div>
+
+        <button type="submit" class="btn btn-danger">Delete Permanently</button>
+    </form>
+
+    <div class="divider">
+        <span>OR</span>
+    </div>
+
+    <div style="text-align: center;">
+        <p>Changed your mind? <a href="{{ url_for('app_routes.login') }}"
+                style="color: var(--primary-color); font-weight: 600;">Back to Login</a></p>
+    </div>
+</div>
+{% endblock %}
