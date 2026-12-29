@@ -1,5 +1,9 @@
 # Library Management System
 
+**Live Demo:** https://library-management-system-c02f.onrender.com
+
+> *Note: Hosted on Render's free tier — the first load after inactivity may take ~50 seconds to wake up.*
+
 A full-stack **Flask** web application for managing library books, categories, borrowing requests, returns, fines, and user accounts with role-based dashboards (**Admin**, **Staff**, and **Student**), CAPTCHA-protected authentication, local **SQLite** storage, and automatic **Firebase Firestore** synchronization.
 
 ## Features
@@ -100,10 +104,10 @@ python -m unittest tests/test_basic.py
 
 ## Deployment Notes
 
-For production hosting (Render / Railway), add `gunicorn` to `requirements.txt` and use:
+The live app is deployed on **Render** at https://library-management-system-c02f.onrender.com using `Procfile` and:
 
 ```bash
-gunicorn "app:create_app()"
+python seed_db.py && gunicorn "app:create_app()"
 ```
 
-Set a strong `SECRET_KEY` environment variable (and `DATABASE_URL` if using PostgreSQL instead of SQLite).
+Set a strong `SECRET_KEY` environment variable (and `DATABASE_URL` if using PostgreSQL for persistent storage instead of SQLite).
