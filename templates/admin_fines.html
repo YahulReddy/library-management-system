@@ -44,6 +44,7 @@
                     <th>Days Late</th>
                     <th>Fine Amount</th>
                     <th>Status</th>
+                    <th>Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -69,9 +70,24 @@
                     </td>
                     <td>
                         {% if t.status == 'Returned' %}
-                        <span class="badge badge-success">Collected</span>
+                            {% if t.fine_paid %}
+                            <span class="badge badge-success">Paid</span>
+                            {% else %}
+                            <span class="badge badge-warning">Unpaid</span>
+                            {% endif %}
                         {% else %}
                         <span class="badge badge-danger">Outstanding</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if t.status == 'Returned' and t.fine_amount > 0 and not t.fine_paid %}
+                        <form action="{{ url_for('app_routes.mark_fine_paid', transaction_id=t.id) }}" method="POST"
+                            style="display:inline;"
+                            onsubmit="return confirm('Mark fine of ₹{{ "%.2f" | format(t.fine_amount) }} as paid?');">
+                            <button type="submit" class="btn btn-sm btn-success">Mark Paid</button>
+                        </form>
+                        {% else %}
+                        -
                         {% endif %}
                     </td>
                 </tr>

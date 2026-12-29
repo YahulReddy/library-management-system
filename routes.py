@@ -41,9 +41,10 @@ def login():
         email = request.form.get('email')
         password = request.form.get('password')
         role = request.form.get('role')
-        captcha_input = request.form.get('captcha')
+        captcha_input = (request.form.get('captcha') or '').strip()
+        expected_captcha = session.pop('captcha', None)
         
-        if 'captcha' not in session or captcha_input.upper() != session['captcha']:
+        if not expected_captcha or captcha_input.upper() != expected_captcha:
             flash('Invalid CAPTCHA. Please try again.', 'danger')
             return redirect(url_for('app_routes.login'))
 
@@ -74,19 +75,24 @@ def register():
         return redirect(url_for('app_routes.dashboard'))
 
     if request.method == 'POST':
-        username = request.form.get('username')
-        email = request.form.get('email')
-        password = request.form.get('password')
-        confirm_password = request.form.get('confirm_password')
+        username = (request.form.get('username') or '').strip()
+        email = (request.form.get('email') or '').strip()
+        password = request.form.get('password') or ''
+        confirm_password = request.form.get('confirm_password') or ''
         role = request.form.get('role')
-        captcha_input = request.form.get('captcha')
+        captcha_input = (request.form.get('captcha') or '').strip()
+        expected_captcha = session.pop('captcha', None)
         
-        if 'captcha' not in session or captcha_input.upper() != session['captcha']:
+        if not expected_captcha or captcha_input.upper() != expected_captcha:
             flash('Invalid CAPTCHA. Please try again.', 'danger')
             return redirect(url_for('app_routes.register'))
         
-        if role == 'Admin':
-            flash('Admin accounts cannot be created via public registration.', 'danger')
+        if role not in ('Student', 'Staff'):
+            flash('Admin accounts cannot be created via public registration.' if role == 'Admin' else 'Invalid role selected.', 'danger')
+            return redirect(url_for('app_routes.register'))
+
+        if not username or not email:
+            flash('Username and email are required.', 'danger')
             return redirect(url_for('app_routes.register'))
         
         if len(password) < 8:
@@ -141,6 +147,7 @@ def dashboard():
         categories = Category.query.all()
         books = Book.query.all()
         pending_requests = Transaction.query.filter_by(status='Pending').all()
+        all_transactions = Transaction.query.order_by(Transaction.issue_date.desc()).all()
         
         # Admin Stats
         stats = {
@@ -158,6 +165,7 @@ def dashboard():
                              books=books, 
                              categories=categories, 
                              pending_requests=pending_requests,
+                             all_transactions=all_transactions,
                              stats=stats)
                              
     elif current_user.role == 'Staff':
@@ -207,22 +215,23 @@ def admin_fines():
     from datetime import datetime
     now = datetime.utcnow()
     
-    # Get all transactions where a fine exists or is accruing
-    all_transactions = Transaction.query.all()
+    # Get all Approved or Returned transactions where a fine exists or is accruing
+    all_transactions = Transaction.query.filter(Transaction.status.in_(['Approved', 'Returned'])).all()
     transactions_with_fines = []
     
     total_uncollected = 0
     total_collected = 0
     
     for t in all_transactions:
-        # Fine is accruing if status is Approved and due_date < now
-        # OR fine was recorded when returned
         current_fine = t.calculated_fine
         
         if current_fine > 0 or t.fine_amount > 0:
             transactions_with_fines.append(t)
             if t.status == 'Returned':
-                total_collected += t.fine_amount
+                if t.fine_paid:
+                    total_collected += t.fine_amount
+                else:
+                    total_uncollected += t.fine_amount
             else:
                 total_uncollected += current_fine
                 
@@ -232,6 +241,30 @@ def admin_fines():
                           total_uncollected=total_uncollected,
                           now=now)
 
+@app_routes.route('/admin/fines/pay/<int:transaction_id>', methods=['POST'])
+@login_required
+def mark_fine_paid(transaction_id):
+    if current_user.role != 'Admin':
+        flash('Access Denied', 'danger')
+        return redirect(url_for('app_routes.dashboard'))
+    
+    transaction = Transaction.query.get_or_404(transaction_id)
+    if transaction.status != 'Returned' or not transaction.fine_amount or transaction.fine_amount <= 0:
+        flash('No recorded fine to mark as paid for this transaction.', 'warning')
+        return redirect(url_for('app_routes.admin_fines'))
+    if transaction.fine_paid:
+        flash('This fine is already marked as paid.', 'info')
+        return redirect(url_for('app_routes.admin_fines'))
+
+    transaction.fine_paid = True
+    db.session.commit()
+    db.session.refresh(transaction)
+    sync_transaction_to_firestore(transaction)
+    if transaction.user:
+        sync_user_to_firestore(transaction.user)
+    flash(f'Fine of ₹{transaction.fine_amount:.2f} marked as paid.', 'success')
+    return redirect(url_for('app_routes.admin_fines'))
+
 @app_routes.route('/books/add', methods=['GET', 'POST'])
 @login_required
 def add_book():
@@ -239,27 +272,47 @@ def add_book():
         flash('Access Denied', 'danger')
         return redirect(url_for('app_routes.dashboard'))
     
+    from datetime import datetime
+    max_year = datetime.utcnow().year
     categories = Category.query.all()
     
     if request.method == 'POST':
-        title = request.form.get('title')
-        author = request.form.get('author')
-        isbn = request.form.get('isbn')
+        title = (request.form.get('title') or '').strip()
+        author = (request.form.get('author') or '').strip()
+        isbn = (request.form.get('isbn') or '').strip()
         category_id = request.form.get('category_id')
-        pub_year = int(request.form.get('pub_year'))
-        total_copies = int(request.form.get('total_copies'))
+        try:
+            pub_year = int(request.form.get('pub_year'))
+            total_copies = int(request.form.get('total_copies'))
+        except (TypeError, ValueError):
+            flash('Publication year and total copies must be valid numbers.', 'danger')
+            return redirect(url_for('app_routes.add_book'))
+
+        if not title or not author or not isbn:
+            flash('Title, author, and ISBN are required.', 'danger')
+            return redirect(url_for('app_routes.add_book'))
+        if pub_year < 1500 or pub_year > max_year:
+            flash(f'Publication year must be between 1500 and {max_year}.', 'danger')
+            return redirect(url_for('app_routes.add_book'))
+        if total_copies < 1:
+            flash('Total copies must be at least 1.', 'danger')
+            return redirect(url_for('app_routes.add_book'))
         
+        cat = Category.query.get(category_id) if category_id else None
+        if not cat:
+            flash('Please select a valid category.', 'danger')
+            return redirect(url_for('app_routes.add_book'))
+
         existing_book = Book.query.filter_by(isbn=isbn).first()
         if existing_book:
             flash('Book with this ISBN already exists', 'danger')
         else:
-            cat = Category.query.get(category_id)
             new_book = Book(
                 title=title, 
                 author=author, 
                 isbn=isbn, 
-                category_id=category_id, 
-                category=cat.name if cat else None,
+                category_id=cat.id, 
+                category=cat.name,
                 pub_year=pub_year, 
                 total_copies=total_copies, 
                 available_copies=total_copies
@@ -273,7 +326,7 @@ def add_book():
             flash('Book added successfully', 'success')
             return redirect(url_for('app_routes.dashboard'))
 
-    return render_template('add_book.html', categories=categories)
+    return render_template('add_book.html', categories=categories, max_year=max_year)
 
 @app_routes.route('/books/edit/<int:id>', methods=['GET', 'POST'])
 @login_required
@@ -282,34 +335,58 @@ def edit_book(id):
         flash('Access Denied', 'danger')
         return redirect(url_for('app_routes.dashboard'))
     
+    from datetime import datetime
+    max_year = datetime.utcnow().year
     book = Book.query.get_or_404(id)
     categories = Category.query.all()
     
     if request.method == 'POST':
         old_title = book.title
         old_isbn = book.isbn
-        new_title = request.form.get('title')
-        new_isbn = request.form.get('isbn')
+        new_title = (request.form.get('title') or '').strip()
+        new_author = (request.form.get('author') or '').strip()
+        new_isbn = (request.form.get('isbn') or '').strip()
+        category_id = request.form.get('category_id')
+
+        try:
+            new_pub_year = int(request.form.get('pub_year'))
+            new_total = int(request.form.get('total_copies'))
+        except (TypeError, ValueError):
+            flash('Publication year and total copies must be valid numbers.', 'danger')
+            return redirect(url_for('app_routes.edit_book', id=id))
+
+        if not new_title or not new_author or not new_isbn:
+            flash('Title, author, and ISBN are required.', 'danger')
+            return redirect(url_for('app_routes.edit_book', id=id))
+        if new_pub_year < 1500 or new_pub_year > max_year:
+            flash(f'Publication year must be between 1500 and {max_year}.', 'danger')
+            return redirect(url_for('app_routes.edit_book', id=id))
+        if new_total < 1:
+            flash('Total copies must be at least 1.', 'danger')
+            return redirect(url_for('app_routes.edit_book', id=id))
+
+        cat = Category.query.get(category_id) if category_id else None
+        if not cat:
+            flash('Please select a valid category.', 'danger')
+            return redirect(url_for('app_routes.edit_book', id=id))
 
         existing = Book.query.filter_by(isbn=new_isbn).first()
         if existing and existing.id != book.id:
             flash('Another book with this ISBN already exists.', 'danger')
             return redirect(url_for('app_routes.edit_book', id=id))
 
-        new_total = int(request.form.get('total_copies'))
         issued_count = book.total_copies - book.available_copies
         if new_total < issued_count:
             flash(f'Total copies cannot be less than currently issued copies ({issued_count}).', 'danger')
             return redirect(url_for('app_routes.edit_book', id=id))
 
         book.title = new_title
-        book.author = request.form.get('author')
+        book.author = new_author
         book.isbn = new_isbn
-        book.category_id = request.form.get('category_id')
-        cat = Category.query.get(book.category_id)
-        book.category = cat.name if cat else None
+        book.category_id = cat.id
+        book.category = cat.name
         
-        book.pub_year = int(request.form.get('pub_year'))
+        book.pub_year = new_pub_year
         diff = new_total - book.total_copies
         book.total_copies = new_total
         book.available_copies += diff
@@ -325,7 +402,7 @@ def edit_book(id):
         flash('Book updated successfully', 'success')
         return redirect(url_for('app_routes.dashboard'))
 
-    return render_template('edit_book.html', book=book, categories=categories)
+    return render_template('edit_book.html', book=book, categories=categories, max_year=max_year)
 
 @app_routes.route('/admin/categories', methods=['GET', 'POST'])
 @login_required
@@ -349,6 +426,33 @@ def manage_categories():
     
     categories = Category.query.all()
     return render_template('manage_categories.html', categories=categories)
+
+@app_routes.route('/admin/categories/edit/<int:id>', methods=['POST'])
+@login_required
+def edit_category(id):
+    if current_user.role != 'Admin':
+        flash('Access Denied', 'danger')
+        return redirect(url_for('app_routes.dashboard'))
+    
+    category = Category.query.get_or_404(id)
+    new_name = (request.form.get('name') or '').strip()
+    if not new_name:
+        flash('Category name cannot be empty.', 'danger')
+        return redirect(url_for('app_routes.manage_categories'))
+    
+    existing = Category.query.filter_by(name=new_name).first()
+    if existing and existing.id != category.id:
+        flash('Another category with this name already exists.', 'warning')
+        return redirect(url_for('app_routes.manage_categories'))
+    
+    category.name = new_name
+    for book in category.books:
+        book.category = new_name
+    db.session.commit()
+    for book in category.books:
+        sync_book_to_firestore(book)
+    flash('Category updated successfully', 'success')
+    return redirect(url_for('app_routes.manage_categories'))
 
 @app_routes.route('/admin/categories/delete/<int:id>', methods=['POST'])
 @login_required
@@ -450,6 +554,16 @@ def borrow_book(book_id):
             flash('Limit Reached! A person can only have five books or requests at a time.', 'danger')
             return redirect(url_for('app_routes.dashboard'))
 
+    # Prevent duplicate active/pending requests for the same book
+    existing_request = Transaction.query.filter(
+        Transaction.user_id == current_user.id,
+        Transaction.book_id == book.id,
+        Transaction.status.in_(['Pending', 'Approved'])
+    ).first()
+    if existing_request:
+        flash('You already have a pending or active request for this book.', 'warning')
+        return redirect(url_for('app_routes.dashboard'))
+
     from datetime import datetime, timedelta
     
     # Get custom due date from form
@@ -458,7 +572,11 @@ def borrow_book(book_id):
         try:
             due_date = datetime.strptime(due_date_str, '%Y-%m-%d')
         except ValueError:
-            due_date = datetime.utcnow() + timedelta(days=14)
+            flash('Invalid due date format.', 'danger')
+            return redirect(url_for('app_routes.dashboard'))
+        if due_date.date() < datetime.utcnow().date():
+            flash('Due date cannot be in the past.', 'danger')
+            return redirect(url_for('app_routes.dashboard'))
     else:
         due_date = datetime.utcnow() + timedelta(days=14)
 
@@ -493,6 +611,9 @@ def approve_request(transaction_id):
         return redirect(url_for('app_routes.dashboard'))
     
     transaction = Transaction.query.get_or_404(transaction_id)
+    if transaction.status != 'Pending':
+        flash('Only pending requests can be approved.', 'warning')
+        return redirect(url_for('app_routes.dashboard'))
     book = Book.query.get(transaction.book_id)
     
     if book.available_copies > 0:
@@ -521,6 +642,9 @@ def reject_request(transaction_id):
         return redirect(url_for('app_routes.dashboard'))
     
     transaction = Transaction.query.get_or_404(transaction_id)
+    if transaction.status != 'Pending':
+        flash('Only pending requests can be rejected.', 'warning')
+        return redirect(url_for('app_routes.dashboard'))
     message = request.form.get('message')
     
     if not message or message.strip() == "":
@@ -552,14 +676,24 @@ def return_book(transaction_id):
         flash('Only approved (active) loans can be returned.', 'warning')
         return redirect(url_for('app_routes.dashboard'))
 
+    # Handle rating validation before modifying state
+    rating_raw = (request.form.get('rating') or '').strip()
+    rating = None
+    if rating_raw:
+        try:
+            rating = int(rating_raw)
+        except ValueError:
+            flash('Rating must be a number between 1 and 5.', 'danger')
+            return redirect(url_for('app_routes.dashboard'))
+        if rating < 1 or rating > 5:
+            flash('Rating must be between 1 and 5.', 'danger')
+            return redirect(url_for('app_routes.dashboard'))
+
     from datetime import datetime
     transaction.return_date = datetime.utcnow()
     transaction.status = 'Returned'
     
-    # Handle rating
-    rating = request.form.get('rating')
-    if rating:
-        rating = int(rating)
+    if rating is not None:
         transaction.rating = rating
         book = Book.query.get(transaction.book_id)
         book.rating_sum += rating
@@ -613,6 +747,9 @@ def delete_history_entry(transaction_id):
     if transaction.status == 'Approved':
         flash('Cannot delete an active loan. Please return the book first.', 'warning')
         return redirect(url_for('app_routes.history'))
+    if transaction.fine_amount and transaction.fine_amount > 0 and not transaction.fine_paid:
+        flash('Cannot delete a history record with an unpaid fine.', 'warning')
+        return redirect(url_for('app_routes.history'))
     
     tx_meta = (
         transaction.id,
@@ -633,10 +770,13 @@ def clear_history():
         flash('Access Denied', 'danger')
         return redirect(url_for('app_routes.dashboard'))
     
-    # Clear only finished transactions (Returned or Rejected)
-    deletable = Transaction.query.filter_by(user_id=current_user.id).filter(
-        Transaction.status.in_(['Returned', 'Rejected'])
-    ).all()
+    # Clear only finished transactions without unpaid fines
+    deletable = [
+        t for t in Transaction.query.filter_by(user_id=current_user.id).filter(
+            Transaction.status.in_(['Returned', 'Rejected'])
+        ).all()
+        if not (t.fine_amount and t.fine_amount > 0 and not t.fine_paid)
+    ]
     deleted_meta = [
         (
             t.id,

@@ -138,6 +138,7 @@ def sync_transaction_to_firestore(transaction):
                 'days_late': {'integerValue': str(transaction.days_late)},
                 'collected_fine': {'doubleValue': float(transaction.fine_amount) if transaction.fine_amount else 0.0},
                 'accruing_fine': {'doubleValue': float(transaction.calculated_fine)},
+                'fine_paid': {'booleanValue': bool(transaction.fine_paid)},
                 'admin_note': {'stringValue': transaction.admin_note or ''},
                 'rating': {'integerValue': str(transaction.rating) if transaction.rating else '0'},
                 'synced_at': {'timestampValue': datetime.utcnow().isoformat() + 'Z'}
@@ -187,7 +188,7 @@ def sync_fine_to_firestore(transaction):
                 'days_late': {'integerValue': str(transaction.days_late)},
                 'collected_fine': {'doubleValue': float(transaction.fine_amount) if transaction.fine_amount else 0.0},
                 'accruing_fine': {'doubleValue': float(transaction.calculated_fine)},
-                'is_settled': {'booleanValue': True if transaction.status == 'Returned' else False},
+                'is_settled': {'booleanValue': bool(transaction.fine_paid) if (transaction.fine_amount and transaction.fine_amount > 0) else (transaction.status == 'Returned')},
                 'currency': {'stringValue': 'INR'},
                 'fine_rate_per_day': {'integerValue': '50'},
                 'synced_at': {'timestampValue': datetime.utcnow().isoformat() + 'Z'}

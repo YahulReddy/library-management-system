@@ -15,8 +15,8 @@ class User(UserMixin, db.Model):
     
     @property
     def has_outstanding_fine(self):
-        # Check for any recorded fines in history
-        recorded_fine = any(t.fine_amount > 0 for t in self.transactions)
+        # Check for any unpaid recorded fines in history
+        recorded_fine = any(t.fine_amount > 0 and not t.fine_paid for t in self.transactions)
         
         # Check for any currently accruing fines from overdue active loans
         accruing_fine = any(t.status == 'Approved' and t.calculated_fine > 0 for t in self.transactions)
@@ -76,12 +76,13 @@ class Transaction(db.Model):
     return_date = db.Column(db.DateTime, nullable=True)
     status = db.Column(db.String(20), default='Pending') # Pending, Approved, Rejected, Returned
     fine_amount = db.Column(db.Float, default=0.0)
+    fine_paid = db.Column(db.Boolean, default=False)
     admin_note = db.Column(db.String(255), nullable=True)
     rating = db.Column(db.Integer, nullable=True)
 
     @property
     def days_late(self):
-        if not self.due_date:
+        if not self.due_date or self.status not in ('Approved', 'Returned'):
             return 0
         end_date = self.return_date if self.return_date else datetime.utcnow()
         
@@ -92,5 +93,7 @@ class Transaction(db.Model):
 
     @property
     def calculated_fine(self):
+        if self.status not in ('Approved', 'Returned'):
+            return 0.0
         # Using ₹50.00 per day as standard fine
         return float(self.days_late * 50.0)

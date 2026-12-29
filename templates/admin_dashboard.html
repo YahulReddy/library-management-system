@@ -101,6 +101,58 @@
 
     <hr style="margin: 2rem 0;">
 
+    <h3>All Transactions</h3>
+    <div class="card" style="overflow-x: auto; margin-bottom: 2rem;">
+        {% if all_transactions %}
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>User</th>
+                    <th>Book</th>
+                    <th>Request Date</th>
+                    <th>Due Date</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tx in all_transactions %}
+                <tr>
+                    <td>{{ tx.id }}</td>
+                    <td>{{ tx.user.username }} ({{ tx.user.role }})</td>
+                    <td>{{ tx.book.title }}</td>
+                    <td>{{ tx.issue_date.strftime('%Y-%m-%d') }}</td>
+                    <td>{{ tx.due_date.strftime('%Y-%m-%d') }}</td>
+                    <td>
+                        {% if tx.status == 'Returned' %}
+                        <span class="badge badge-success">Returned</span>
+                        {% elif tx.status == 'Approved' %}
+                        <span class="badge badge-info">Approved</span>
+                        {% elif tx.status == 'Pending' %}
+                        <span class="badge badge-warning">Pending</span>
+                        {% else %}
+                        <span class="badge badge-danger">{{ tx.status }}</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <form action="{{ url_for('app_routes.admin_delete_request', transaction_id=tx.id) }}"
+                            method="POST" style="display:inline;"
+                            onsubmit="return confirm('Permanently delete this transaction record?');">
+                            <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p>No transactions recorded yet.</p>
+        {% endif %}
+    </div>
+
+    <hr style="margin: 2rem 0;">
+
     <h3>System Book Inventory</h3>
     {% for cat in categories %}
     <div class="category-section" style="margin-top: 2rem;">

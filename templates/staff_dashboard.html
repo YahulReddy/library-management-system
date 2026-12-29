@@ -9,6 +9,9 @@
             <p>Welcome back, {{ current_user.username }}!</p>
         </div>
         <div style="display: flex; gap: 10px; margin-top: 1rem;">
+            <a href="{{ url_for('app_routes.add_book') }}" class="btn btn-primary" style="width: auto;">
+                <i class="fas fa-plus"></i> Add Book
+            </a>
             <a href="{{ url_for('app_routes.history') }}" class="btn btn-info" style="width: auto;">
                 <i class="fas fa-history"></i> View History
             </a>
@@ -201,18 +204,25 @@
                         <br><small>{{ book.available_copies }} left</small>
                     </td>
                     <td>
-                        {% if current_user.has_outstanding_fine %}
-                        <button class="btn btn-sm btn-secondary" disabled
-                            title="Fines detected - Settle them to request books">Request</button>
-                        {% elif book.available_copies > 0 %}
-                        <button type="button" class="btn btn-sm btn-info request-trigger" data-id="{{ book.id }}"
-                            data-title="{{ book.title }}"
-                            data-url="{{ url_for('app_routes.borrow_book', book_id=book.id) }}">
-                            Request
-                        </button>
-                        {% else %}
-                        <button class="btn btn-sm btn-secondary" disabled>Waitlist</button>
-                        {% endif %}
+                        <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+                            {% if current_user.has_outstanding_fine %}
+                            <button class="btn btn-sm btn-secondary" disabled
+                                title="Fines detected - Settle them to request books">Request</button>
+                            {% elif book.available_copies > 0 %}
+                            <button type="button" class="btn btn-sm btn-info request-trigger" data-id="{{ book.id }}"
+                                data-title="{{ book.title }}"
+                                data-url="{{ url_for('app_routes.borrow_book', book_id=book.id) }}">
+                                Request
+                            </button>
+                            {% else %}
+                            <button class="btn btn-sm btn-secondary" disabled>Waitlist</button>
+                            {% endif %}
+                            <a href="{{ url_for('app_routes.edit_book', id=book.id) }}" class="btn btn-sm btn-secondary">Edit</a>
+                            <form action="{{ url_for('app_routes.delete_book', id=book.id) }}" method="POST"
+                                style="display:inline;" onsubmit="return confirm('Delete this book?');">
+                                <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                            </form>
+                        </div>
                     </td>
                 </tr>
                 {% endfor %}

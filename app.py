@@ -2,6 +2,7 @@ from flask import Flask
 from config import Config
 from models import db, User
 from flask_login import LoginManager
+from sqlalchemy import inspect, text
 
 def create_app(config_class=Config):
     app = Flask(__name__)
@@ -21,6 +22,12 @@ def create_app(config_class=Config):
         from routes import app_routes
         app.register_blueprint(app_routes)
         db.create_all()  # Create database tables for our data models
+        inspector = inspect(db.engine)
+        if 'transaction' in inspector.get_table_names():
+            columns = [col['name'] for col in inspector.get_columns('transaction')]
+            if 'fine_paid' not in columns:
+                with db.engine.begin() as conn:
+                    conn.execute(text('ALTER TABLE "transaction" ADD COLUMN fine_paid BOOLEAN DEFAULT 0'))
 
     return app
 
