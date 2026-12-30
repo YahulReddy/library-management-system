@@ -68,11 +68,13 @@
                             <div style="display: flex; flex-direction: column; gap: 8px;">
                                 <form action="{{ url_for('app_routes.approve_request', transaction_id=req.id) }}"
                                     method="POST" style="display:inline;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="btn btn-sm btn-success"
                                         style="width: 100%;">Approve</button>
                                 </form>
                                 <form action="{{ url_for('app_routes.reject_request', transaction_id=req.id) }}"
                                     method="POST" style="display: flex; gap: 5px;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="text" name="message" placeholder="Reason for rejection..." required
                                         style="font-size: 0.8rem; padding: 0.2rem; flex: 1; min-width: 120px;">
                                     <button type="submit" class="btn btn-sm btn-danger">Reject</button>
@@ -139,6 +141,7 @@
                         <form action="{{ url_for('app_routes.admin_delete_request', transaction_id=tx.id) }}"
                             method="POST" style="display:inline;"
                             onsubmit="return confirm('Permanently delete this transaction record?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-sm btn-danger">Delete</button>
                         </form>
                     </td>
@@ -188,6 +191,7 @@
                         <a href="{{ url_for('app_routes.edit_book', id=book.id) }}" class="btn btn-sm btn-info">Edit</a>
                         <form action="{{ url_for('app_routes.delete_book', id=book.id) }}" method="POST"
                             style="display:inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-sm btn-danger"
                                 onclick="return confirm('Are you sure?')">Delete</button>
                         </form>

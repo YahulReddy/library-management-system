@@ -96,6 +96,7 @@
                 <p id="modal-book-title" style="font-weight: 600; font-size: 0.9rem; color: var(--text-light);"></p>
             </div>
             <form id="requestForm" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="form-group">
                     <label for="due_date">When will you return this book?</label>
                     <input type="date" id="due_date" name="due_date" required style="padding-left: 1rem;">
@@ -116,6 +117,7 @@
                 <p id="modal-return-title" style="font-weight: 600; font-size: 0.9rem; color: var(--text-light);"></p>
             </div>
             <form id="returnForm" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="form-group" style="text-align: center; margin-bottom: 2rem;">
                     <label style="display: block; margin-bottom: 1rem;">How would you rate this book?</label>
                     <div class="star-rating">

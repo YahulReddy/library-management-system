@@ -4,6 +4,7 @@
 <div class="auth-container">
     <h2><i class="fas fa-user-plus"></i> Create Account</h2>
     <form method="POST" action="{{ url_for('app_routes.register') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-group">
             <label for="username">Full Name</label>
             <i class="fas fa-user"></i>

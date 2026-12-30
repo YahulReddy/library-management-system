@@ -84,6 +84,7 @@
                         <form action="{{ url_for('app_routes.mark_fine_paid', transaction_id=t.id) }}" method="POST"
                             style="display:inline;"
                             onsubmit="return confirm('Mark fine of ₹{{ "%.2f" | format(t.fine_amount) }} as paid?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-sm btn-success">Mark Paid</button>
                         </form>
                         {% else %}

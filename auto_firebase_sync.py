@@ -2,17 +2,21 @@
 Automatic Firebase Sync Helper
 Syncs data to Firestore automatically when database changes occur
 """
+import os
 import requests
 import json
 from datetime import datetime
 
+def is_firebase_sync_enabled():
+    return os.environ.get('FIREBASE_SYNC_ENABLED', 'true').lower() not in ('0', 'false', 'no')
+
 def get_firebase_config():
-    """Get Firebase configuration"""
+    """Get Firebase configuration from environment variables with project defaults"""
     return {
-        'apiKey': 'AIzaSyBfPEv4QgjxIS9d3oJMtbfyAZKKJunCO00',
-        'authDomain': 'library-mangagement-system.firebaseapp.com',
-        'projectId': 'library-mangagement-system',
-        'databaseURL': 'https://library-mangagement-system-default-rtdb.firebaseio.com'
+        'apiKey': os.environ.get('FIREBASE_API_KEY', 'AIzaSyBfPEv4QgjxIS9d3oJMtbfyAZKKJunCO00'),
+        'authDomain': os.environ.get('FIREBASE_AUTH_DOMAIN', 'library-mangagement-system.firebaseapp.com'),
+        'projectId': os.environ.get('FIREBASE_PROJECT_ID', 'library-mangagement-system'),
+        'databaseURL': os.environ.get('FIREBASE_DATABASE_URL', 'https://library-mangagement-system-default-rtdb.firebaseio.com'),
     }
 
 def sanitize_for_firestore_id(text):
@@ -25,6 +29,8 @@ def sanitize_for_firestore_id(text):
 
 def sync_user_to_firestore(user):
     """Automatically sync user to Firestore"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']
@@ -67,6 +73,8 @@ def sync_user_to_firestore(user):
 
 def sync_book_to_firestore(book):
     """Automatically sync book to Firestore"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']
@@ -116,6 +124,8 @@ def sync_book_to_firestore(book):
 
 def sync_transaction_to_firestore(transaction):
     """Automatically sync transaction to Firestore"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']
@@ -170,6 +180,8 @@ def sync_transaction_to_firestore(transaction):
 
 def sync_fine_to_firestore(transaction):
     """Specifically sync fine information to a separate 'fines' collection"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']
@@ -217,6 +229,8 @@ def sync_fine_to_firestore(transaction):
 
 def delete_user_from_firestore(user_id, email):
     """Delete user from Firestore"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']
@@ -235,6 +249,8 @@ def delete_user_from_firestore(user_id, email):
 
 def delete_book_from_firestore(book_id, title, isbn):
     """Delete book from Firestore"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']
@@ -256,6 +272,8 @@ def delete_book_from_firestore(book_id, title, isbn):
 
 def delete_transaction_from_firestore(transaction_id, username, user_role, book_title):
     """Delete transaction (and any matching fine record) from Firestore"""
+    if not is_firebase_sync_enabled():
+        return False
     try:
         config = get_firebase_config()
         project_id = config['projectId']

@@ -125,11 +125,13 @@
                     {% elif t.status == 'Pending' %}
                     <form action="{{ url_for('app_routes.delete_request', transaction_id=t.id) }}" method="POST"
                         style="display:inline;" onsubmit="return confirm('Cancel this request?');">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="btn btn-sm btn-danger">Cancel</button>
                     </form>
                     {% elif t.status == 'Rejected' %}
                     <form action="{{ url_for('app_routes.delete_request', transaction_id=t.id) }}" method="POST"
                         style="display:inline;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="btn btn-sm btn-danger">Remove</button>
                     </form>
                     {% else %}
@@ -226,6 +228,7 @@
         </a>
         <form action="{{ url_for('app_routes.delete_account') }}" method="POST" style="display: inline;"
             onsubmit="return confirm('IMPORTANT: Are you sure you want to delete your account? This action is permanent.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-danger" style="width: auto;">
                 <i class="fas fa-user-minus"></i> Delete Account
             </button>

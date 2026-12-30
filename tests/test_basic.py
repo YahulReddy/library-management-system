@@ -34,6 +34,7 @@ class UserModelCase(unittest.TestCase):
 
     def test_borrow_logic(self):
         u = User(username='john', email='john@example.com')
+        u.set_password('password123')
         db.session.add(u)
         b = Book(title='Test Book', author='Test Author', isbn='1234567890', pub_year=2023, total_copies=1, available_copies=1)
         db.session.add(b)

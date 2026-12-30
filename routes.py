@@ -1,11 +1,37 @@
-from flask import Blueprint, render_template, redirect, url_for, flash, request, session, Response, jsonify
+from flask import Blueprint, render_template, redirect, url_for, flash, request, session, Response, jsonify, current_app
 from flask_login import login_user, logout_user, login_required, current_user
 from models import db, User, Book, Transaction, Category
-from werkzeug.security import check_password_hash
+from email_validator import validate_email, EmailNotValidError
 from captcha.image import ImageCaptcha
+import time
 import io
 import random
 import string
+
+_LOGIN_ATTEMPTS = {}
+
+def _is_locked_out(key):
+    record = _LOGIN_ATTEMPTS.get(key)
+    if not record:
+        return False
+    count, locked_until = record
+    if locked_until and time.monotonic() < locked_until:
+        return True
+    if locked_until and time.monotonic() >= locked_until:
+        _LOGIN_ATTEMPTS.pop(key, None)
+    return False
+
+def _record_failed_attempt(key):
+    max_attempts = current_app.config.get('MAX_LOGIN_ATTEMPTS', 5)
+    lockout_seconds = current_app.config.get('LOGIN_LOCKOUT_SECONDS', 300)
+    count, _ = _LOGIN_ATTEMPTS.get(key, (0, 0.0))
+    count += 1
+    locked_until = time.monotonic() + lockout_seconds if count >= max_attempts else 0.0
+    _LOGIN_ATTEMPTS[key] = (count, locked_until)
+    return count >= max_attempts
+
+def _clear_failed_attempts(key):
+    _LOGIN_ATTEMPTS.pop(key, None)
 
 from auto_firebase_sync import (
     sync_user_to_firestore,
@@ -38,8 +64,8 @@ def login():
         return redirect(url_for('app_routes.dashboard'))
     
     if request.method == 'POST':
-        email = request.form.get('email')
-        password = request.form.get('password')
+        email = (request.form.get('email') or '').strip()
+        password = request.form.get('password') or ''
         role = request.form.get('role')
         captcha_input = (request.form.get('captcha') or '').strip()
         expected_captcha = session.pop('captcha', None)
@@ -48,22 +74,23 @@ def login():
             flash('Invalid CAPTCHA. Please try again.', 'danger')
             return redirect(url_for('app_routes.login'))
 
+        attempt_key = (request.remote_addr or 'unknown', email.lower())
+        if _is_locked_out(attempt_key):
+            flash('Too many failed login attempts. Please wait a few minutes and try again.', 'danger')
+            return redirect(url_for('app_routes.login'))
+
         user = User.query.filter_by(email=email).first()
         
-        # Validation Logic
-        if not user:
-            # 1. Email does not exist
-            flash('Account not found. Please register first.', 'danger')
-        elif not user.check_password(password):
-            # 2. Wrong password
-            flash('Invalid password.', 'danger')
-        elif user.role != role:
-            # 3. Role mismatch
-            flash('Invalid Role Selected', 'danger')
+        # Generic error message to prevent account enumeration
+        if not user or not user.check_password(password) or user.role != role:
+            locked = _record_failed_attempt(attempt_key)
+            if locked:
+                flash('Too many failed login attempts. Please wait a few minutes and try again.', 'danger')
+            else:
+                flash('Invalid email, password, or role.', 'danger')
         else:
-            # Success
+            _clear_failed_attempts(attempt_key)
             login_user(user)
-            # Add session lockout? (Assuming core logic for now, basic lockout handled differently)
             flash('Login Successful!', 'success')
             return redirect(url_for('app_routes.dashboard'))
             
@@ -93,6 +120,12 @@ def register():
 
         if not username or not email:
             flash('Username and email are required.', 'danger')
+            return redirect(url_for('app_routes.register'))
+
+        try:
+            email = validate_email(email, check_deliverability=False).normalized
+        except EmailNotValidError:
+            flash('Please enter a valid email address.', 'danger')
             return redirect(url_for('app_routes.register'))
         
         if len(password) < 8:
@@ -522,7 +555,10 @@ def search():
             )
             
     if category_id:
-        books_query = books_query.filter(Book.category_id == category_id)
+        try:
+            books_query = books_query.filter(Book.category_id == int(category_id))
+        except ValueError:
+            books_query = books_query.filter(False)
         
     books = books_query.all()
     categories = Category.query.all()
@@ -614,7 +650,10 @@ def approve_request(transaction_id):
     if transaction.status != 'Pending':
         flash('Only pending requests can be approved.', 'warning')
         return redirect(url_for('app_routes.dashboard'))
-    book = Book.query.get(transaction.book_id)
+    if transaction.user and transaction.user.has_outstanding_fine:
+        flash('Cannot approve request: this user has outstanding fines or overdue books.', 'danger')
+        return redirect(url_for('app_routes.dashboard'))
+    book = db.session.get(Book, transaction.book_id)
     
     if book.available_copies > 0:
         book.available_copies -= 1
@@ -664,7 +703,7 @@ def reject_request(transaction_id):
 def return_book(transaction_id):
     transaction = Transaction.query.get_or_404(transaction_id)
     
-    if transaction.user_id != current_user.id and current_user.role not in ['Staff', 'Admin']:
+    if transaction.user_id != current_user.id and current_user.role != 'Admin':
         flash('Access Denied', 'danger')
         return redirect(url_for('app_routes.dashboard'))
     
@@ -716,6 +755,8 @@ def return_book(transaction_id):
     db.session.refresh(transaction)
     sync_transaction_to_firestore(transaction)
     sync_book_to_firestore(book)
+    if transaction.user:
+        sync_user_to_firestore(transaction.user)
     
     return redirect(url_for('app_routes.dashboard'))
 
@@ -866,11 +907,14 @@ def admin_delete_request(transaction_id):
             book.available_copies += 1
             book_to_sync = book
             
+    user_to_sync = transaction.user
     db.session.delete(transaction)
     db.session.commit()
     delete_transaction_from_firestore(*tx_meta)
     if book_to_sync:
         sync_book_to_firestore(book_to_sync)
+    if user_to_sync:
+        sync_user_to_firestore(user_to_sync)
     flash('Transaction record deleted permanently.', 'success')
     return redirect(url_for('app_routes.dashboard'))
 
@@ -916,14 +960,27 @@ def delete_account():
             return redirect(url_for('app_routes.login'))
         else:
             # Handle deletion from login page (not logged in)
-            email = request.form.get('email')
-            password = request.form.get('password')
+            email = (request.form.get('email') or '').strip()
+            password = request.form.get('password') or ''
             role = request.form.get('role')
+            captcha_input = (request.form.get('captcha') or '').strip()
+            expected_captcha = session.pop('captcha', None)
+
+            if not expected_captcha or captcha_input.upper() != expected_captcha:
+                flash('Invalid CAPTCHA. Please try again.', 'danger')
+                return redirect(url_for('app_routes.delete_account'))
+
+            attempt_key = (request.remote_addr or 'unknown', f'del:{email.lower()}')
+            if _is_locked_out(attempt_key):
+                flash('Too many failed attempts. Please wait a few minutes and try again.', 'danger')
+                return redirect(url_for('app_routes.delete_account'))
             
             user = User.query.filter_by(email=email).first()
             if not user or not user.check_password(password) or user.role != role:
+                _record_failed_attempt(attempt_key)
                 flash('Invalid credentials for account deletion.', 'danger')
                 return redirect(url_for('app_routes.delete_account'))
+            _clear_failed_attempts(attempt_key)
             
             if user.role == 'Admin':
                 flash('Admins cannot delete their accounts.', 'danger')
