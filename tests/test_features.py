@@ -34,6 +34,7 @@ class BaseLMSTestCase(unittest.TestCase):
         self.mock_sync_user = patch('routes.sync_user_to_firestore', return_value=True).start()
         self.mock_sync_book = patch('routes.sync_book_to_firestore', return_value=True).start()
         self.mock_sync_tx = patch('routes.sync_transaction_to_firestore', return_value=True).start()
+        self.mock_user_exists = patch('routes.user_exists_in_firestore', return_value=True).start()
         self.mock_del_user = patch('routes.delete_user_from_firestore', return_value=True).start()
         self.mock_del_book = patch('routes.delete_book_from_firestore', return_value=True).start()
         self.mock_del_tx = patch('routes.delete_transaction_from_firestore', return_value=True).start()
@@ -249,6 +250,41 @@ class SecurityTests(BaseLMSTestCase):
         }, follow_redirects=True)
         self.assertIn(b'Account deleted successfully', r.data)
         self.assertIsNone(User.query.filter_by(email='student@library.com').first())
+
+    def test_login_blocked_when_user_deleted_in_firebase(self):
+        # Simulate user deleted directly in Firebase Console
+        self.mock_user_exists.return_value = False
+        r = self._login('student@library.com', 'student123', 'Student')
+        self.assertIn(b'removed from Firebase', r.data)
+        # Stale local user (with no active loans) is cleaned up
+        self.assertIsNone(User.query.filter_by(email='student@library.com').first())
+
+        # Can re-register cleanly after Firebase deletion
+        r_reg = self._post('/register', {
+            'username': 'Student1', 'email': 'student@library.com', 'role': 'Student',
+            'password': 'newpassword123', 'confirm_password': 'newpassword123',
+            'captcha': self._captcha(),
+        }, follow_redirects=True)
+        self.assertIn(b'Registration successful', r_reg.data)
+        self.assertIsNotNone(User.query.filter_by(email='student@library.com').first())
+
+    def test_login_blocked_but_preserves_local_user_with_active_loan(self):
+        tx = Transaction(
+            user_id=self.student.id, book_id=self.books[0].id,
+            due_date=datetime.utcnow() + timedelta(days=7), status='Approved',
+        )
+        db.session.add(tx)
+        db.session.commit()
+        self.mock_user_exists.return_value = False
+        r = self._login('student@library.com', 'student123', 'Student')
+        self.assertIn(b'removed from Firebase', r.data)
+        # Active loan record preserved even though login is blocked
+        self.assertIsNotNone(User.query.filter_by(email='student@library.com').first())
+
+    def test_login_fails_safe_when_firebase_unreachable(self):
+        self.mock_user_exists.return_value = None
+        r = self._login('student@library.com', 'student123', 'Student')
+        self.assertIn(b'Student Dashboard', r.data)
 
 
 class RoleAndWorkflowTests(BaseLMSTestCase):
@@ -538,6 +574,18 @@ class FirebaseSyncTests(unittest.TestCase):
             self.assertEqual(books[0]['title'], 'Algorithms')
             self.assertEqual(books[0]['rating_sum'], 9.0)
             self.assertEqual(books[1]['category'], 'Artificial Intelligence')
+
+    def test_user_exists_in_firestore_statuses(self):
+        with patch('auto_firebase_sync.requests.get', return_value=MagicMock(status_code=200)):
+            self.assertIs(auto_firebase_sync.user_exists_in_firestore('a@b.com'), True)
+        with patch('auto_firebase_sync.requests.get', return_value=MagicMock(status_code=404)):
+            self.assertIs(auto_firebase_sync.user_exists_in_firestore('a@b.com'), False)
+        with patch('auto_firebase_sync.requests.get', return_value=MagicMock(status_code=403)):
+            self.assertIsNone(auto_firebase_sync.user_exists_in_firestore('a@b.com'))
+        with patch('auto_firebase_sync.requests.get', side_effect=RuntimeError('timeout')):
+            self.assertIsNone(auto_firebase_sync.user_exists_in_firestore('a@b.com'))
+        with patch.dict(os.environ, {'FIREBASE_SYNC_ENABLED': 'false'}):
+            self.assertIsNone(auto_firebase_sync.user_exists_in_firestore('a@b.com'))
 
 
 if __name__ == '__main__':

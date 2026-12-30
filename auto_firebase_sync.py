@@ -227,6 +227,32 @@ def sync_fine_to_firestore(transaction):
         print(f'[FAIL] Error auto-syncing fine: {str(e)}')
         return False
 
+def user_exists_in_firestore(email):
+    """Check whether a user document still exists in Firestore.
+
+    Returns:
+        True  - document exists (HTTP 200)
+        False - document was deleted / does not exist (HTTP 404)
+        None  - sync disabled, network error, or non-200/404 status (fail-safe)
+    """
+    if not is_firebase_sync_enabled():
+        return None
+    try:
+        config = get_firebase_config()
+        project_id = config['projectId']
+        doc_id = email.replace('@', '_at_').replace('.', '_')
+        url = f'https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/users/{doc_id}'
+        response = requests.get(url, params={'key': config['apiKey']}, timeout=10)
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
+        print(f'[WARN] Unexpected status checking user in Firestore: {response.status_code}')
+        return None
+    except Exception as e:
+        print(f'[WARN] Could not verify user in Firestore: {str(e)}')
+        return None
+
 def delete_user_from_firestore(user_id, email):
     """Delete user from Firestore"""
     if not is_firebase_sync_enabled():

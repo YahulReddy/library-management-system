@@ -37,6 +37,7 @@ from auto_firebase_sync import (
     sync_user_to_firestore,
     sync_book_to_firestore,
     sync_transaction_to_firestore,
+    user_exists_in_firestore,
     delete_user_from_firestore,
     delete_book_from_firestore,
     delete_transaction_from_firestore,
@@ -89,6 +90,15 @@ def login():
             else:
                 flash('Invalid email, password, or role.', 'danger')
         else:
+            # Verify user was not deleted directly in Firebase Firestore
+            if user_exists_in_firestore(user.email) is False:
+                has_active_loan = Transaction.query.filter_by(user_id=user.id, status='Approved').first() is not None
+                if not has_active_loan:
+                    db.session.delete(user)
+                    db.session.commit()
+                _clear_failed_attempts(attempt_key)
+                flash('This account has been removed from Firebase and cannot log in.', 'danger')
+                return redirect(url_for('app_routes.login'))
             _clear_failed_attempts(attempt_key)
             login_user(user)
             flash('Login Successful!', 'success')
@@ -136,13 +146,23 @@ def register():
             flash('Passwords do not match.', 'danger')
             return redirect(url_for('app_routes.register'))
 
-        if User.query.filter_by(username=username).first():
-            flash('Username already exists.', 'danger')
-            return redirect(url_for('app_routes.register'))
+        existing_by_username = User.query.filter_by(username=username).first()
+        if existing_by_username:
+            if user_exists_in_firestore(existing_by_username.email) is False and not Transaction.query.filter_by(user_id=existing_by_username.id, status='Approved').first():
+                db.session.delete(existing_by_username)
+                db.session.commit()
+            else:
+                flash('Username already exists.', 'danger')
+                return redirect(url_for('app_routes.register'))
 
-        if User.query.filter_by(email=email).first():
-            flash('Email already exists.', 'danger')
-            return redirect(url_for('app_routes.register'))
+        existing_by_email = User.query.filter_by(email=email).first()
+        if existing_by_email:
+            if user_exists_in_firestore(existing_by_email.email) is False and not Transaction.query.filter_by(user_id=existing_by_email.id, status='Approved').first():
+                db.session.delete(existing_by_email)
+                db.session.commit()
+            else:
+                flash('Email already exists.', 'danger')
+                return redirect(url_for('app_routes.register'))
             
         user = User(username=username, email=email, role=role)
         user.set_password(password)
