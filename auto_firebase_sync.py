@@ -270,6 +270,77 @@ def delete_book_from_firestore(book_id, title, isbn):
         print(f'[FAIL] Error deleting book from Firestore: {str(e)}')
         return False
 
+def _fs_str(fields, key, default=''):
+    val = fields.get(key, {})
+    return val.get('stringValue', default)
+
+def _fs_int(fields, key, default=0):
+    val = fields.get(key, {})
+    if 'integerValue' in val:
+        return int(val['integerValue'])
+    if 'doubleValue' in val:
+        return int(val['doubleValue'])
+    return default
+
+def _fs_float(fields, key, default=0.0):
+    val = fields.get(key, {})
+    if 'doubleValue' in val:
+        return float(val['doubleValue'])
+    if 'integerValue' in val:
+        return float(val['integerValue'])
+    return default
+
+def fetch_books_from_firestore():
+    """Fetch all books from Firestore with pagination."""
+    if not is_firebase_sync_enabled():
+        return []
+    try:
+        config = get_firebase_config()
+        project_id = config['projectId']
+        url = f'https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/books'
+
+        books = []
+        page_token = None
+        while True:
+            params = {'key': config['apiKey'], 'pageSize': 200}
+            if page_token:
+                params['pageToken'] = page_token
+            response = requests.get(url, params=params, timeout=15)
+            if response.status_code != 200:
+                print(f'[FAIL] Failed to fetch books from Firestore: {response.status_code}')
+                return []
+            data = response.json()
+            for doc in data.get('documents', []):
+                fields = doc.get('fields', {})
+                isbn = _fs_str(fields, 'isbn').strip()
+                title = _fs_str(fields, 'title').strip()
+                if not isbn or not title:
+                    continue
+                added_at_raw = _fs_str(fields, 'added_at')
+                try:
+                    added_at = datetime.fromisoformat(added_at_raw) if added_at_raw else datetime.utcnow()
+                except ValueError:
+                    added_at = datetime.utcnow()
+                books.append({
+                    'isbn': isbn,
+                    'title': title,
+                    'author': _fs_str(fields, 'author', 'Unknown').strip() or 'Unknown',
+                    'category': _fs_str(fields, 'category', 'General').strip() or 'General',
+                    'pub_year': _fs_int(fields, 'pub_year', 2024),
+                    'total_copies': max(1, _fs_int(fields, 'total_copies', 1)),
+                    'available_copies': max(0, _fs_int(fields, 'available_copies', 0)),
+                    'rating_sum': _fs_float(fields, 'rating_sum', 0.0),
+                    'rating_count': max(0, _fs_int(fields, 'rating_count', 0)),
+                    'added_at': added_at,
+                })
+            page_token = data.get('nextPageToken')
+            if not page_token:
+                break
+        return books
+    except Exception as e:
+        print(f'[FAIL] Error fetching books from Firestore: {str(e)}')
+        return []
+
 def delete_transaction_from_firestore(transaction_id, username, user_role, book_title):
     """Delete transaction (and any matching fine record) from Firestore"""
     if not is_firebase_sync_enabled():

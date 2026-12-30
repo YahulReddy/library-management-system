@@ -498,6 +498,47 @@ class FirebaseSyncTests(unittest.TestCase):
             self.assertEqual(mock_get.call_count, 2)
             self.assertEqual(mock_get.call_args_list[1].kwargs['params']['pageToken'], 'token-2')
 
+    def test_fetch_books_from_firestore_paginates_and_parses(self):
+        page1 = MagicMock(status_code=200)
+        page1.json.return_value = {
+            'documents': [{
+                'fields': {
+                    'isbn': {'stringValue': '978-1'},
+                    'title': {'stringValue': 'Algorithms'},
+                    'author': {'stringValue': 'CLRS'},
+                    'category': {'stringValue': 'Computer Science'},
+                    'pub_year': {'integerValue': '2022'},
+                    'total_copies': {'integerValue': '5'},
+                    'available_copies': {'integerValue': '3'},
+                    'rating_sum': {'integerValue': '9'},
+                    'rating_count': {'integerValue': '2'},
+                }
+            }],
+            'nextPageToken': 'p2',
+        }
+        page2 = MagicMock(status_code=200)
+        page2.json.return_value = {
+            'documents': [{
+                'fields': {
+                    'isbn': {'stringValue': '978-2'},
+                    'title': {'stringValue': 'AI Basics'},
+                    'author': {'stringValue': 'Russell'},
+                    'category': {'stringValue': 'Artificial Intelligence'},
+                    'pub_year': {'integerValue': '2024'},
+                    'total_copies': {'integerValue': '4'},
+                    'available_copies': {'integerValue': '4'},
+                    'rating_sum': {'doubleValue': 0.0},
+                    'rating_count': {'integerValue': '0'},
+                }
+            }]
+        }
+        with patch('auto_firebase_sync.requests.get', side_effect=[page1, page2]):
+            books = auto_firebase_sync.fetch_books_from_firestore()
+            self.assertEqual(len(books), 2)
+            self.assertEqual(books[0]['title'], 'Algorithms')
+            self.assertEqual(books[0]['rating_sum'], 9.0)
+            self.assertEqual(books[1]['category'], 'Artificial Intelligence')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
