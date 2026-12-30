@@ -572,6 +572,11 @@ def pull_transactions_from_firestore():
             continue
 
         fields = fs_tx_by_id[tx.id]
+        # Guard against cross-environment ID collisions (e.g. fresh Render SQLite vs local DB)
+        fs_user = _fs_str(fields, 'user_name', '').strip().lower()
+        local_user = (tx.user.username if tx.user else '').strip().lower()
+        if fs_user and local_user and fs_user != local_user:
+            continue
         fine_fields = fines_by_tx_id.get(tx.id, {})
         dirty = False
 

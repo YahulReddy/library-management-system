@@ -265,7 +265,12 @@ def admin_firebase_sync():
     if current_user.role != 'Admin':
         flash('Access Denied', 'danger')
         return redirect(url_for('app_routes.dashboard'))
+    active_email = current_user.email.lower()
     result = pull_from_firestore(force=True)
+    if active_email in result.get('deleted_emails', set()):
+        logout_user()
+        flash('Your account has been removed from Firebase.', 'danger')
+        return redirect(url_for('app_routes.login'))
     if result['pulled']:
         flash(
             f"Firebase sync complete (Books: {result['books_changed']}, "

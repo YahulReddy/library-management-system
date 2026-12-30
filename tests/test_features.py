@@ -749,6 +749,68 @@ class TwoWayFirebaseSyncTests(BaseLMSTestCase):
             mock_pull.assert_called_once_with(force=True)
             self.assertIn(b'Firebase sync complete', r.data)
 
+    def test_pull_transactions_skips_cross_user_id_collision(self):
+        tx = Transaction(
+            user_id=self.student.id, book_id=self.books[0].id,
+            due_date=datetime.utcnow() + timedelta(days=5), status='Pending',
+        )
+        db.session.add(tx)
+        db.session.commit()
+
+        # Firestore has same numeric tx.id, but belongs to a completely different user
+        def fake_fetch(col):
+            if col == 'transactions':
+                return [{'fields': {
+                    'id': {'integerValue': str(tx.id)},
+                    'user_name': {'stringValue': 'SomeoneElse'},
+                    'status': {'stringValue': 'Rejected'},
+                    'admin_note': {'stringValue': 'Wrong user note'},
+                    'collected_fine': {'doubleValue': 999.0},
+                }}]
+            return []
+
+        with patch('auto_firebase_sync._fetch_collection_docs', side_effect=fake_fetch):
+            changed = auto_firebase_sync.pull_transactions_from_firestore()
+
+        self.assertEqual(changed, 0)
+        refreshed = db.session.get(Transaction, tx.id)
+        self.assertEqual(refreshed.status, 'Pending')
+        self.assertIsNone(refreshed.admin_note)
+        self.assertEqual(refreshed.fine_amount, 0.0)
+
+    def test_before_request_auto_pull_logs_out_deleted_user_end_to_end(self):
+        self._login('student@library.com', 'student123', 'Student')
+        self.app.config['FIREBASE_AUTO_PULL'] = True
+        auto_firebase_sync.reset_pull_throttle()
+
+        def fake_fetch(col):
+            if col == 'users':
+                return [{'fields': {
+                    'email': {'stringValue': self.admin.email},
+                    'username': {'stringValue': self.admin.username},
+                    'role': {'stringValue': self.admin.role},
+                }}]
+            if col == 'books':
+                return [{
+                    'fields': {
+                        'isbn': {'stringValue': b.isbn},
+                        'title': {'stringValue': b.title},
+                        'author': {'stringValue': b.author},
+                        'category': {'stringValue': b.category},
+                        'pub_year': {'integerValue': str(b.pub_year)},
+                        'total_copies': {'integerValue': str(b.total_copies)},
+                        'available_copies': {'integerValue': str(b.available_copies)},
+                        'rating_sum': {'doubleValue': b.rating_sum},
+                        'rating_count': {'integerValue': str(b.rating_count)},
+                    }
+                } for b in self.books]
+            return []
+
+        with patch('auto_firebase_sync._fetch_collection_docs', side_effect=fake_fetch):
+            r = self.client.get('/dashboard', follow_redirects=True)
+        self.assertIn(b'removed from Firebase', r.data)
+        self.assertIsNone(User.query.filter_by(email='student@library.com').first())
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
