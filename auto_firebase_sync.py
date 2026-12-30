@@ -3,9 +3,19 @@ Automatic Firebase Sync Helper
 Syncs data to Firestore automatically when database changes occur
 """
 import os
+import threading
+import time
 import requests
 import json
 from datetime import datetime
+
+_PULL_LOCK = threading.Lock()
+_LAST_PULL_TIME = 0.0
+
+def reset_pull_throttle():
+    """Reset the pull throttle timer (useful for tests or forced syncs)."""
+    global _LAST_PULL_TIME
+    _LAST_PULL_TIME = 0.0
 
 def is_firebase_sync_enabled():
     return os.environ.get('FIREBASE_SYNC_ENABLED', 'true').lower() not in ('0', 'false', 'no')
@@ -316,16 +326,21 @@ def _fs_float(fields, key, default=0.0):
         return float(val['integerValue'])
     return default
 
-def fetch_books_from_firestore():
-    """Fetch all books from Firestore with pagination."""
+def _fetch_collection_docs(collection_name):
+    """Fetch all documents from a Firestore collection with pagination.
+
+    Returns:
+        list[dict] on HTTP 200
+        None       if sync is disabled, network fails, or HTTP != 200 (fail-safe)
+    """
     if not is_firebase_sync_enabled():
-        return []
+        return None
     try:
         config = get_firebase_config()
         project_id = config['projectId']
-        url = f'https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/books'
+        url = f'https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents/{collection_name}'
 
-        books = []
+        docs = []
         page_token = None
         while True:
             params = {'key': config['apiKey'], 'pageSize': 200}
@@ -333,39 +348,320 @@ def fetch_books_from_firestore():
                 params['pageToken'] = page_token
             response = requests.get(url, params=params, timeout=15)
             if response.status_code != 200:
-                print(f'[FAIL] Failed to fetch books from Firestore: {response.status_code}')
-                return []
+                print(f'[FAIL] Failed to fetch {collection_name} from Firestore: {response.status_code}')
+                return None
             data = response.json()
-            for doc in data.get('documents', []):
-                fields = doc.get('fields', {})
-                isbn = _fs_str(fields, 'isbn').strip()
-                title = _fs_str(fields, 'title').strip()
-                if not isbn or not title:
-                    continue
-                added_at_raw = _fs_str(fields, 'added_at')
-                try:
-                    added_at = datetime.fromisoformat(added_at_raw) if added_at_raw else datetime.utcnow()
-                except ValueError:
-                    added_at = datetime.utcnow()
-                books.append({
-                    'isbn': isbn,
-                    'title': title,
-                    'author': _fs_str(fields, 'author', 'Unknown').strip() or 'Unknown',
-                    'category': _fs_str(fields, 'category', 'General').strip() or 'General',
-                    'pub_year': _fs_int(fields, 'pub_year', 2024),
-                    'total_copies': max(1, _fs_int(fields, 'total_copies', 1)),
-                    'available_copies': max(0, _fs_int(fields, 'available_copies', 0)),
-                    'rating_sum': _fs_float(fields, 'rating_sum', 0.0),
-                    'rating_count': max(0, _fs_int(fields, 'rating_count', 0)),
-                    'added_at': added_at,
-                })
+            docs.extend(data.get('documents', []))
             page_token = data.get('nextPageToken')
             if not page_token:
                 break
-        return books
+        return docs
     except Exception as e:
-        print(f'[FAIL] Error fetching books from Firestore: {str(e)}')
+        print(f'[FAIL] Error fetching {collection_name} from Firestore: {str(e)}')
+        return None
+
+def _fs_bool(fields, key, default=False):
+    val = fields.get(key, {})
+    if 'booleanValue' in val:
+        return bool(val['booleanValue'])
+    return default
+
+def _parse_iso_datetime(raw, fallback=None):
+    if not raw:
+        return fallback
+    try:
+        return datetime.fromisoformat(raw.replace('Z', ''))
+    except ValueError:
+        return fallback
+
+def fetch_books_from_firestore():
+    """Fetch all books from Firestore with pagination."""
+    docs = _fetch_collection_docs('books')
+    if docs is None:
         return []
+    books = []
+    for doc in docs:
+        fields = doc.get('fields', {})
+        isbn = _fs_str(fields, 'isbn').strip()
+        title = _fs_str(fields, 'title').strip()
+        if not isbn or not title:
+            continue
+        added_at = _parse_iso_datetime(_fs_str(fields, 'added_at'), datetime.utcnow())
+        books.append({
+            'isbn': isbn,
+            'title': title,
+            'author': _fs_str(fields, 'author', 'Unknown').strip() or 'Unknown',
+            'category': _fs_str(fields, 'category', 'General').strip() or 'General',
+            'pub_year': _fs_int(fields, 'pub_year', 2024),
+            'total_copies': max(1, _fs_int(fields, 'total_copies', 1)),
+            'available_copies': max(0, _fs_int(fields, 'available_copies', 0)),
+            'rating_sum': _fs_float(fields, 'rating_sum', 0.0),
+            'rating_count': max(0, _fs_int(fields, 'rating_count', 0)),
+            'added_at': added_at,
+        })
+    return books
+
+def pull_books_from_firestore():
+    """Pull book additions, edits, and safe deletions from Firestore into SQLite."""
+    from models import db, Book, Category, Transaction
+
+    docs = _fetch_collection_docs('books')
+    if docs is None:
+        return None
+
+    changed = 0
+    fs_isbns = set()
+
+    def get_or_create_category(name):
+        cat = Category.query.filter_by(name=name).first()
+        if not cat:
+            cat = Category(name=name)
+            db.session.add(cat)
+            db.session.flush()
+        return cat
+
+    for doc in docs:
+        fields = doc.get('fields', {})
+        isbn = _fs_str(fields, 'isbn').strip()
+        title = _fs_str(fields, 'title').strip()
+        if not isbn or not title:
+            continue
+        fs_isbns.add(isbn)
+
+        author = _fs_str(fields, 'author', 'Unknown').strip() or 'Unknown'
+        category_name = _fs_str(fields, 'category', 'General').strip() or 'General'
+        pub_year = _fs_int(fields, 'pub_year', 2024)
+        total_copies = max(1, _fs_int(fields, 'total_copies', 1))
+        available_copies = min(total_copies, max(0, _fs_int(fields, 'available_copies', 0)))
+        rating_sum = max(0.0, _fs_float(fields, 'rating_sum', 0.0))
+        rating_count = max(0, _fs_int(fields, 'rating_count', 0))
+        added_at = _parse_iso_datetime(_fs_str(fields, 'added_at'), datetime.utcnow())
+
+        cat = get_or_create_category(category_name)
+        book = Book.query.filter_by(isbn=isbn).first()
+        if not book:
+            db.session.add(Book(
+                isbn=isbn,
+                title=title,
+                author=author,
+                category=cat.name,
+                category_id=cat.id,
+                pub_year=pub_year,
+                total_copies=total_copies,
+                available_copies=available_copies,
+                rating_sum=rating_sum,
+                rating_count=rating_count,
+                added_at=added_at,
+            ))
+            changed += 1
+        else:
+            dirty = (
+                book.title != title
+                or book.author != author
+                or book.category != cat.name
+                or book.category_id != cat.id
+                or book.pub_year != pub_year
+                or book.total_copies != total_copies
+                or book.available_copies != available_copies
+                or book.rating_sum != rating_sum
+                or book.rating_count != rating_count
+            )
+            if dirty:
+                book.title = title
+                book.author = author
+                book.category = cat.name
+                book.category_id = cat.id
+                book.pub_year = pub_year
+                book.total_copies = total_copies
+                book.available_copies = available_copies
+                book.rating_sum = rating_sum
+                book.rating_count = rating_count
+                changed += 1
+
+    # Remove books deleted in Firebase only if they have no local transaction records
+    for book in Book.query.all():
+        if book.isbn not in fs_isbns:
+            if not Transaction.query.filter_by(book_id=book.id).first():
+                db.session.delete(book)
+                changed += 1
+
+    if changed:
+        db.session.commit()
+    return changed
+
+def pull_users_from_firestore():
+    """Pull user updates and deletions from Firestore into SQLite.
+
+    Does not create new passwordless users from Firestore.
+    Returns (changed_count, deleted_emails_set) or (None, set()) on error/fail-safe.
+    """
+    from models import db, User, Transaction
+
+    docs = _fetch_collection_docs('users')
+    if docs is None:
+        return None, set()
+
+    fs_users = {}
+    for doc in docs:
+        fields = doc.get('fields', {})
+        email = _fs_str(fields, 'email').strip()
+        if email:
+            fs_users[email.lower()] = fields
+
+    changed = 0
+    deleted_emails = set()
+
+    for user in list(User.query.all()):
+        key = user.email.lower()
+        if key not in fs_users:
+            deleted_emails.add(key)
+            has_active_loan = Transaction.query.filter_by(user_id=user.id, status='Approved').first() is not None
+            if not has_active_loan:
+                db.session.delete(user)
+                changed += 1
+        else:
+            fields = fs_users[key]
+            new_username = _fs_str(fields, 'username', user.username).strip()
+            new_role = _fs_str(fields, 'role', user.role).strip()
+            if new_role in ('Admin', 'Staff', 'Student') and user.role != new_role:
+                user.role = new_role
+                changed += 1
+            if new_username and new_username != user.username:
+                clash = User.query.filter_by(username=new_username).first()
+                if not clash or clash.id == user.id:
+                    user.username = new_username
+                    changed += 1
+
+    if changed:
+        db.session.commit()
+    return changed, deleted_emails
+
+def pull_transactions_from_firestore():
+    """Pull transaction and fine updates/deletions from Firestore into SQLite."""
+    from models import db, Book, Transaction
+
+    tx_docs = _fetch_collection_docs('transactions')
+    if tx_docs is None:
+        return None
+    fine_docs = _fetch_collection_docs('fines') or []
+
+    fines_by_tx_id = {}
+    for doc in fine_docs:
+        fields = doc.get('fields', {})
+        tx_id = _fs_int(fields, 'transaction_id', -1)
+        if tx_id > 0:
+            fines_by_tx_id[tx_id] = fields
+
+    allowed_statuses = {'Pending', 'Approved', 'Rejected', 'Returned'}
+    fs_tx_by_id = {}
+    for doc in tx_docs:
+        fields = doc.get('fields', {})
+        tx_id = _fs_int(fields, 'id', -1)
+        if tx_id > 0:
+            fs_tx_by_id[tx_id] = fields
+
+    changed = 0
+    for tx in list(Transaction.query.all()):
+        if tx.id not in fs_tx_by_id:
+            if tx.status == 'Approved':
+                book = db.session.get(Book, tx.book_id)
+                if book and book.available_copies < book.total_copies:
+                    book.available_copies += 1
+            db.session.delete(tx)
+            changed += 1
+            continue
+
+        fields = fs_tx_by_id[tx.id]
+        fine_fields = fines_by_tx_id.get(tx.id, {})
+        dirty = False
+
+        new_status = _fs_str(fields, 'status', tx.status)
+        if new_status in allowed_statuses and tx.status != new_status:
+            tx.status = new_status
+            dirty = True
+
+        new_due = _parse_iso_datetime(_fs_str(fields, 'due_date'))
+        if new_due and tx.due_date != new_due:
+            tx.due_date = new_due
+            dirty = True
+
+        ret_raw = _fs_str(fields, 'return_date')
+        new_ret = _parse_iso_datetime(ret_raw) if ret_raw else None
+        if new_ret != tx.return_date:
+            tx.return_date = new_ret
+            dirty = True
+
+        new_fine = _fs_float(fields, 'collected_fine', tx.fine_amount or 0.0)
+        if fine_fields and 'collected_fine' in fine_fields:
+            new_fine = _fs_float(fine_fields, 'collected_fine', new_fine)
+        if float(tx.fine_amount or 0.0) != float(new_fine):
+            tx.fine_amount = float(new_fine)
+            dirty = True
+
+        if 'fine_paid' in fields:
+            new_paid = _fs_bool(fields, 'fine_paid', bool(tx.fine_paid))
+        elif fine_fields and 'is_settled' in fine_fields and tx.fine_amount > 0:
+            new_paid = _fs_bool(fine_fields, 'is_settled', bool(tx.fine_paid))
+        else:
+            new_paid = bool(tx.fine_paid)
+        if bool(tx.fine_paid) != new_paid:
+            tx.fine_paid = new_paid
+            dirty = True
+
+        new_note = _fs_str(fields, 'admin_note', '') or None
+        if tx.admin_note != new_note:
+            tx.admin_note = new_note
+            dirty = True
+
+        new_rating_raw = _fs_int(fields, 'rating', 0)
+        new_rating = new_rating_raw if 1 <= new_rating_raw <= 5 else None
+        if tx.rating != new_rating:
+            tx.rating = new_rating
+            dirty = True
+
+        if dirty:
+            changed += 1
+
+    if changed:
+        db.session.commit()
+    return changed
+
+def pull_from_firestore(force=False):
+    """Run throttled, thread-safe two-way pull from Firestore into SQLite."""
+    global _LAST_PULL_TIME
+    result = {
+        'pulled': False,
+        'deleted_emails': set(),
+        'books_changed': 0,
+        'users_changed': 0,
+        'transactions_changed': 0,
+    }
+    if not is_firebase_sync_enabled():
+        return result
+
+    interval = float(os.environ.get('FIREBASE_PULL_INTERVAL_SECONDS', '10'))
+    now = time.monotonic()
+    if not force and (now - _LAST_PULL_TIME) < interval:
+        return result
+
+    if not _PULL_LOCK.acquire(blocking=force):
+        return result
+    try:
+        now = time.monotonic()
+        if not force and (now - _LAST_PULL_TIME) < interval:
+            return result
+        books_changed = pull_books_from_firestore()
+        users_changed, deleted_emails = pull_users_from_firestore()
+        tx_changed = pull_transactions_from_firestore()
+        _LAST_PULL_TIME = time.monotonic()
+        result['pulled'] = any(x is not None for x in (books_changed, users_changed, tx_changed))
+        result['deleted_emails'] = deleted_emails
+        result['books_changed'] = books_changed or 0
+        result['users_changed'] = users_changed or 0
+        result['transactions_changed'] = tx_changed or 0
+        return result
+    finally:
+        _PULL_LOCK.release()
 
 def delete_transaction_from_firestore(transaction_id, username, user_role, book_title):
     """Delete transaction (and any matching fine record) from Firestore"""

@@ -1,10 +1,10 @@
 import os
 import hmac
 import secrets
-from flask import Flask, request, session, abort
+from flask import Flask, request, session, abort, redirect, url_for, flash
 from config import Config
 from models import db, User
-from flask_login import LoginManager
+from flask_login import LoginManager, current_user, logout_user
 from sqlalchemy import inspect, text
 
 def create_app(config_class=Config):
@@ -42,6 +42,21 @@ def create_app(config_class=Config):
             provided = request.form.get('csrf_token') or request.headers.get('X-CSRF-Token')
             if not expected or not provided or not hmac.compare_digest(expected, provided):
                 abort(400, description='Invalid or missing CSRF token.')
+
+    @app.before_request
+    def sync_from_firebase_hook():
+        auto_pull = app.config.get('FIREBASE_AUTO_PULL', not app.config.get('TESTING', False))
+        if not auto_pull or request.method != 'GET':
+            return
+        if request.path.startswith('/static/') or request.path == '/captcha-image':
+            return
+        from auto_firebase_sync import pull_from_firestore
+        active_email = current_user.email.lower() if current_user.is_authenticated else None
+        result = pull_from_firestore()
+        if active_email and active_email in result.get('deleted_emails', set()):
+            logout_user()
+            flash('Your account has been removed from Firebase.', 'danger')
+            return redirect(url_for('app_routes.login'))
 
     @app.after_request
     def set_security_headers(response):

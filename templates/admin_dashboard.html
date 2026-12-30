@@ -98,6 +98,12 @@
             <a href="{{ url_for('app_routes.admin_fines') }}" class="btn btn-warning" style="width: 100%;">
                 <i class="fas fa-hand-holding-usd"></i> Monitor User Fines
             </a>
+            <form action="{{ url_for('app_routes.admin_firebase_sync') }}" method="POST" style="width: 100%;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-secondary" style="width: 100%;">
+                    <i class="fas fa-sync-alt"></i> Sync with Firebase
+                </button>
+            </form>
         </div>
     </div>
 

@@ -588,5 +588,167 @@ class FirebaseSyncTests(unittest.TestCase):
             self.assertIsNone(auto_firebase_sync.user_exists_in_firestore('a@b.com'))
 
 
+class TwoWayFirebaseSyncTests(BaseLMSTestCase):
+    def setUp(self):
+        super().setUp()
+        auto_firebase_sync.reset_pull_throttle()
+
+    def test_pull_books_adds_updates_and_safely_deletes(self):
+        # Give book[1] a transaction so it must NOT be deleted even if missing from Firestore
+        tx = Transaction(
+            user_id=self.student.id, book_id=self.books[1].id,
+            due_date=datetime.utcnow() + timedelta(days=5), status='Pending',
+        )
+        db.session.add(tx)
+        db.session.commit()
+
+        fs_books = [
+            # Updated book[0]
+            {'fields': {
+                'isbn': {'stringValue': self.books[0].isbn},
+                'title': {'stringValue': 'Updated Title From Firebase'},
+                'author': {'stringValue': 'Author 0'},
+                'category': {'stringValue': 'Science'},
+                'pub_year': {'integerValue': '2026'},
+                'total_copies': {'integerValue': '7'},
+                'available_copies': {'integerValue': '5'},
+                'rating_sum': {'doubleValue': 4.0},
+                'rating_count': {'integerValue': '1'},
+            }},
+            # Brand-new book added directly in Firebase
+            {'fields': {
+                'isbn': {'stringValue': '978-NEW-001'},
+                'title': {'stringValue': 'Firebase Added Book'},
+                'author': {'stringValue': 'Cloud Author'},
+                'category': {'stringValue': 'Cloud'},
+                'pub_year': {'integerValue': '2025'},
+                'total_copies': {'integerValue': '4'},
+                'available_copies': {'integerValue': '4'},
+                'rating_sum': {'doubleValue': 0.0},
+                'rating_count': {'integerValue': '0'},
+            }},
+        ]
+        with patch('auto_firebase_sync._fetch_collection_docs', return_value=fs_books):
+            changed = auto_firebase_sync.pull_books_from_firestore()
+
+        self.assertGreater(changed, 0)
+        b0 = Book.query.filter_by(isbn=self.books[0].isbn).first()
+        self.assertEqual(b0.title, 'Updated Title From Firebase')
+        self.assertEqual(b0.category, 'Science')
+        self.assertEqual(b0.total_copies, 7)
+        self.assertIsNotNone(Book.query.filter_by(isbn='978-NEW-001').first())
+        # book[1] preserved because it has a transaction; book[2] removed because unused
+        self.assertIsNotNone(db.session.get(Book, self.books[1].id))
+        self.assertIsNone(db.session.get(Book, self.books[2].id))
+
+    def test_pull_users_updates_role_and_deletes_missing_safely(self):
+        # Student has active loan -> preserved locally, still reported in deleted_emails
+        tx = Transaction(
+            user_id=self.student.id, book_id=self.books[0].id,
+            due_date=datetime.utcnow() + timedelta(days=5), status='Approved',
+        )
+        db.session.add(tx)
+        db.session.commit()
+
+        fs_users = [
+            {'fields': {
+                'email': {'stringValue': self.admin.email},
+                'username': {'stringValue': 'SuperAdmin'},
+                'role': {'stringValue': 'Admin'},
+            }},
+            # Staff1 missing (no active loan -> deleted)
+            # Student1 missing (has active loan -> preserved, flagged in deleted_emails)
+        ]
+        with patch('auto_firebase_sync._fetch_collection_docs', return_value=fs_users):
+            changed, deleted = auto_firebase_sync.pull_users_from_firestore()
+
+        self.assertGreater(changed, 0)
+        self.assertEqual(User.query.filter_by(email=self.admin.email).first().username, 'SuperAdmin')
+        self.assertIsNone(User.query.filter_by(email=self.staff.email).first())
+        self.assertIsNotNone(User.query.filter_by(email=self.student.email).first())
+        self.assertIn(self.staff.email.lower(), deleted)
+        self.assertIn(self.student.email.lower(), deleted)
+
+    def test_pull_transactions_updates_fine_paid_and_restores_copy_on_delete(self):
+        self.books[0].available_copies = 2
+        self.books[1].available_copies = 2
+        tx_update = Transaction(
+            user_id=self.student.id, book_id=self.books[0].id,
+            due_date=datetime.utcnow() - timedelta(days=2),
+            status='Returned', fine_amount=100.0, fine_paid=False,
+        )
+        tx_delete = Transaction(
+            user_id=self.student.id, book_id=self.books[1].id,
+            due_date=datetime.utcnow() + timedelta(days=5), status='Approved',
+        )
+        db.session.add_all([tx_update, tx_delete])
+        db.session.commit()
+
+        def fake_fetch(col):
+            if col == 'transactions':
+                return [{'fields': {
+                    'id': {'integerValue': str(tx_update.id)},
+                    'status': {'stringValue': 'Returned'},
+                    'collected_fine': {'doubleValue': 100.0},
+                    'due_date': {'stringValue': tx_update.due_date.isoformat()},
+                    'return_date': {'stringValue': datetime.utcnow().isoformat()},
+                    'admin_note': {'stringValue': 'Settled in console'},
+                    'rating': {'integerValue': '5'},
+                }}]
+            if col == 'fines':
+                return [{'fields': {
+                    'transaction_id': {'integerValue': str(tx_update.id)},
+                    'collected_fine': {'doubleValue': 100.0},
+                    'is_settled': {'booleanValue': True},
+                }}]
+            return []
+
+        with patch('auto_firebase_sync._fetch_collection_docs', side_effect=fake_fetch):
+            changed = auto_firebase_sync.pull_transactions_from_firestore()
+
+        self.assertGreater(changed, 0)
+        u = db.session.get(Transaction, tx_update.id)
+        self.assertTrue(u.fine_paid)
+        self.assertEqual(u.admin_note, 'Settled in console')
+        self.assertEqual(u.rating, 5)
+        self.assertIsNone(db.session.get(Transaction, tx_delete.id))
+        self.assertEqual(db.session.get(Book, self.books[1].id).available_copies, 3)
+
+    def test_pull_fails_safe_when_firestore_unavailable(self):
+        with patch('auto_firebase_sync._fetch_collection_docs', return_value=None):
+            result = auto_firebase_sync.pull_from_firestore(force=True)
+        self.assertFalse(result['pulled'])
+        self.assertEqual(User.query.count(), 3)
+        self.assertEqual(Book.query.count(), 6)
+
+    def test_active_session_logged_out_when_deleted_in_firebase(self):
+        self._login('student@library.com', 'student123', 'Student')
+        self.app.config['FIREBASE_AUTO_PULL'] = True
+        with patch('auto_firebase_sync.pull_from_firestore', return_value={
+            'pulled': True,
+            'deleted_emails': {'student@library.com'},
+            'books_changed': 0,
+            'users_changed': 1,
+            'transactions_changed': 0,
+        }):
+            r = self.client.get('/dashboard', follow_redirects=True)
+        self.assertIn(b'removed from Firebase', r.data)
+
+    def test_admin_manual_sync_endpoint_rbac(self):
+        self._login('student@library.com', 'student123', 'Student')
+        r = self._post('/admin/firebase/sync', follow_redirects=True)
+        self.assertIn(b'Access Denied', r.data)
+        self._logout()
+
+        self._login('admin@library.com', 'admin123', 'Admin')
+        with patch('routes.pull_from_firestore', return_value={
+            'pulled': True, 'deleted_emails': set(),
+            'books_changed': 2, 'users_changed': 1, 'transactions_changed': 1,
+        }) as mock_pull:
+            r = self._post('/admin/firebase/sync', follow_redirects=True)
+            mock_pull.assert_called_once_with(force=True)
+            self.assertIn(b'Firebase sync complete', r.data)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

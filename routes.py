@@ -38,6 +38,7 @@ from auto_firebase_sync import (
     sync_book_to_firestore,
     sync_transaction_to_firestore,
     user_exists_in_firestore,
+    pull_from_firestore,
     delete_user_from_firestore,
     delete_book_from_firestore,
     delete_transaction_from_firestore,
@@ -257,6 +258,23 @@ def dashboard():
                              books=books, 
                              now=now,
                              stats=stats)
+
+@app_routes.route('/admin/firebase/sync', methods=['POST'])
+@login_required
+def admin_firebase_sync():
+    if current_user.role != 'Admin':
+        flash('Access Denied', 'danger')
+        return redirect(url_for('app_routes.dashboard'))
+    result = pull_from_firestore(force=True)
+    if result['pulled']:
+        flash(
+            f"Firebase sync complete (Books: {result['books_changed']}, "
+            f"Users: {result['users_changed']}, Transactions: {result['transactions_changed']} updated).",
+            'success',
+        )
+    else:
+        flash('Could not reach Firebase right now. Please try again shortly.', 'warning')
+    return redirect(url_for('app_routes.dashboard'))
 
 @app_routes.route('/admin/fines')
 @login_required
