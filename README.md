@@ -86,9 +86,7 @@ Library Mangagement System/
 
 4. **Open in browser:**
    ```text
-   http://127.0.0.1:5000
-   **Live Demo:** https://library-management-system-c02f.onrender.com
-   
+   https://library-management-system-c02f.onrender.com
    ```
 
 ### Default Demo Accounts (from `seed_db.py`)
